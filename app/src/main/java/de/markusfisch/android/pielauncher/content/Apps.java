@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ShortcutInfo;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -29,6 +30,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -38,6 +40,7 @@ import de.markusfisch.android.pielauncher.activity.HomeActivity;
 import de.markusfisch.android.pielauncher.app.PieLauncherApp;
 import de.markusfisch.android.pielauncher.graphics.CanvasPieMenu;
 import de.markusfisch.android.pielauncher.graphics.Converter;
+import de.markusfisch.android.pielauncher.graphics.FolderIcon;
 import de.markusfisch.android.pielauncher.io.HiddenAppsStorage;
 import de.markusfisch.android.pielauncher.io.MenuStorage;
 import de.markusfisch.android.pielauncher.preference.Preferences;
@@ -71,6 +74,28 @@ public class Apps {
 		// using these two values instead of starting a launcher activity.
 		public String shortcutId;
 		public String shortcutPackage;
+
+		// Set for folders. The bitmap is the ring at rest; while the pie
+		// highlights the slice the cylinder draws itself and turns.
+		public FolderIcon.Cylinder cylinder;
+
+		@Override
+		public void draw(
+				Canvas canvas,
+				double iconSize,
+				int centerX,
+				int centerY) {
+			if (cylinder != null) {
+				int diameter = ((int) iconSize >> 1) << 1;
+				if (diameter < 2) {
+					return;
+				}
+				cylinder.draw(canvas, centerX, centerY, diameter,
+						CanvasPieMenu.paint.getAlpha());
+				return;
+			}
+			super.draw(canvas, iconSize, centerX, centerY);
+		}
 
 		AppIcon(ComponentName componentName,
 				String label,
@@ -107,6 +132,10 @@ public class Apps {
 	// wipe its shortcuts via the package-based add/remove paths).
 	public static final String SHORTCUT_PACKAGE =
 			"de.markusfisch.android.pielauncher.shortcut";
+	// Synthetic package for folders so they can sit in the same maps and
+	// pie menus as apps without colliding with a real package.
+	public static final String FOLDER_PACKAGE =
+			"de.markusfisch.android.pielauncher.folder";
 	public static final String ACTION_CONFIRM_PIN_SHORTCUT =
 			"android.content.pm.action.CONFIRM_PIN_SHORTCUT";
 
@@ -125,6 +154,7 @@ public class Apps {
 			new HashSet<>();
 
 	private final Set<LauncherItemKey> removedPinnedShortcuts = new HashSet<>();
+	private List<Folder> folders = new ArrayList<>();
 
 	private final AtomicBoolean cacheRestoreStarted = new AtomicBoolean();
 
@@ -180,6 +210,26 @@ public class Apps {
 
 	public static boolean isShortcut(AppIcon icon) {
 		return icon != null && icon.shortcutId != null;
+	}
+
+	public static boolean isFolder(AppIcon icon) {
+		return icon != null && icon.componentName != null &&
+				FOLDER_PACKAGE.equals(icon.componentName.getPackageName());
+	}
+
+	public static long folderId(AppIcon icon) {
+		if (!isFolder(icon)) {
+			return -1L;
+		}
+		try {
+			return Long.parseLong(icon.componentName.getClassName());
+		} catch (NumberFormatException e) {
+			return -1L;
+		}
+	}
+
+	public static ComponentName folderComponentName(long id) {
+		return new ComponentName(FOLDER_PACKAGE, Long.toString(id));
 	}
 
 	public static boolean isPinItemRequest(Intent intent) {
@@ -241,8 +291,9 @@ public class Apps {
 		Context appContext = context.getApplicationContext();
 		PieLauncherApp.getDatabase(context).execute(() -> {
 			hiddenAppsStorage.removeAndStore(appContext, packageName);
-			PieLauncherApp.getDatabase(appContext).removePackage(
-					appContext, packageName, userHandle);
+			Database database = PieLauncherApp.getDatabase(appContext);
+			database.removePackage(appContext, packageName, userHandle);
+			List<Folder> defined = database.readFolders();
 			handler.post(() -> {
 				// Cancel a drag before removing icons so its backup cannot
 				// put an uninstalled app back into the menu.
@@ -255,7 +306,9 @@ public class Apps {
 						userHandle);
 				removePackageFromPieMenu(menuSecondary, packageName,
 						userHandle);
-				propagateUpdate();
+				// Rebuild folder icons from the pruned membership so an
+				// uninstalled app disappears from the folder pie.
+				setFolders(appContext, defined);
 			});
 		});
 	}
@@ -268,7 +321,7 @@ public class Apps {
 			AppIcon app,
 			AppShortcutsListener listener) {
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1 ||
-				app == null || isShortcut(app)) {
+				app == null || isShortcut(app) || isFolder(app)) {
 			listener.onAppShortcuts(app, new ArrayList<>());
 			return;
 		}
@@ -432,10 +485,13 @@ public class Apps {
 			hideApps.add(new ComponentName(context, HomeActivity.class));
 			Map<LauncherItemKey, AppIcon> oldPackageApps =
 					getPackageApps(oldApps, packageRestriction, userRestriction);
+			List<Folder> definedFolders =
+					PieLauncherApp.getDatabase(context).readFolders();
 			if (packageRestriction == null) {
 				// No-op when Application.onCreate already restored the cache
 				// on this same executor, which is what keeps the posts ordered
-				// ahead of the full index below.
+				// ahead of the full index below. Folders are injected inside
+				// that restore, including the pie-first pass.
 				restoreAppsFromCacheOnce(context, hideApps);
 			}
 			indexApps(context,
@@ -458,6 +514,10 @@ public class Apps {
 			}
 			database.restoreFrecency(context, newIcons);
 			database.restoreSearchPicks(context, newIcons);
+			// Folder icons have to be in the map before menus are rebuilt.
+			// restoreMenu skips keys it cannot resolve, and the next save
+			// of that menu would drop those pie entries for good.
+			injectFolders(context, newApps, definedFolders);
 			Menus menus = compileMenus(context, newApps);
 			removeObsoletePackageKeys(newApps, oldPackageApps,
 					packageRestriction);
@@ -473,7 +533,7 @@ public class Apps {
 						userRestriction,
 						newApps);
 			}
-			postSnapshot(context, newApps, menus, true);
+			postSnapshot(context, newApps, menus, definedFolders, true);
 			if ((reconciliation & RETRY_PACKAGE) != 0) {
 				handler.postDelayed(() -> updatePackageAsync(context,
 						packageRestriction, userRestriction), 1000L);
@@ -718,9 +778,13 @@ public class Apps {
 			Context context,
 			HashSet<ComponentName> hideApps) {
 		Database database = PieLauncherApp.getDatabase(context);
+		List<Folder> definedFolders = database.readFolders();
 		HashSet<String> pieComponents = new HashSet<>();
 		database.collectMenuComponentNames(MENU_PRIMARY, pieComponents);
 		database.collectMenuComponentNames(MENU_SECONDARY, pieComponents);
+		// Folder slices are not rows in the app cache. Pull their member
+		// apps into the first pass so the ring can be drawn immediately.
+		addFolderComponents(definedFolders, pieComponents);
 		boolean prioritize = !pieComponents.isEmpty() &&
 				pieComponents.size() <= MAX_PRIORITY_COMPONENTS;
 		AppSnapshot cached = new AppSnapshot();
@@ -730,6 +794,7 @@ public class Apps {
 		if (prioritize) {
 			loadCachedApps(database, context, cached, pieComponents, false);
 			removeApps(cached, hideApps);
+			injectFolders(context, cached, definedFolders);
 			database.restoreFrecency(context, cached);
 			database.restoreSearchPicks(context, cached);
 			// Defaults would be built from this partial map and then stored,
@@ -740,7 +805,7 @@ public class Apps {
 				// Copy before posting. updateApps mutates the posted snapshot
 				// on the main thread while this thread keeps reading.
 				AppSnapshot rest = new AppSnapshot(cached);
-				postSnapshot(context, cached, pieMenus, false);
+				postSnapshot(context, cached, pieMenus, definedFolders, false);
 				cached = rest;
 			}
 		}
@@ -764,10 +829,12 @@ public class Apps {
 			}
 		}
 		removeApps(cached, hideApps);
+		injectFolders(context, cached, definedFolders);
 		if (cached.isEmpty() ||
 				(!published.isEmpty() && cached.size() == alreadyLoaded)) {
 			// Nothing new to draw. An empty cache leaves the tip up until
-			// the full index publishes.
+			// the full index publishes. Folder icons added above still
+			// count as new when the pie-first pass had none.
 			return;
 		}
 		database.restoreFrecency(context, cached,
@@ -775,7 +842,37 @@ public class Apps {
 		database.restoreSearchPicks(context, cached,
 				published.isEmpty() ? null : published);
 		postSnapshot(context, cached, compileMenus(context, cached, true),
-				false);
+				definedFolders, false);
+	}
+
+	private static void addFolderComponents(
+			List<Folder> definedFolders,
+			Set<String> components) {
+		if (definedFolders == null) {
+			return;
+		}
+		for (int i = 0, n = definedFolders.size(); i < n; ++i) {
+			Folder folder = definedFolders.get(i);
+			components.add(folderComponentName(folder.id).flattenToString());
+			List<String> keys = folder.itemKeys;
+			for (int k = 0, kn = keys.size(); k < kn; ++k) {
+				String flattened = componentFlattenFromItemKey(keys.get(k));
+				if (flattened != null) {
+					components.add(flattened);
+				}
+			}
+		}
+	}
+
+	private static String componentFlattenFromItemKey(String itemKey) {
+		if (itemKey == null || itemKey.length() == 0) {
+			return null;
+		}
+		int sep = itemKey.indexOf('#');
+		String flattened = sep < 0 ? itemKey : itemKey.substring(0, sep);
+		return ComponentName.unflattenFromString(flattened) != null
+				? flattened
+				: null;
 	}
 
 	private boolean hasVisiblePieIcon(Menus menus) {
@@ -808,6 +905,7 @@ public class Apps {
 			Context context,
 			AppSnapshot snapshot,
 			Menus menus,
+			List<Folder> definedFolders,
 			boolean done) {
 		int generation = ++publishGeneration;
 		handler.post(() -> {
@@ -815,6 +913,9 @@ public class Apps {
 				return;
 			}
 			appliedGeneration = generation;
+			if (definedFolders != null) {
+				folders = definedFolders;
+			}
 			updateApps(context, snapshot, menus, done);
 		});
 	}
@@ -1153,6 +1254,208 @@ public class Apps {
 				it.remove();
 			}
 		}
+	}
+
+	public List<AppIcon> iconsForFolder(Context context, long id) {
+		List<AppIcon> icons = new ArrayList<>();
+		Folder folder = folderById(id);
+		if (folder == null || context == null) {
+			return icons;
+		}
+		HashSet<LauncherItemKey> seen = new HashSet<>();
+		for (String stored : folder.itemKeys) {
+			LauncherItemKey key = LauncherItemKey.unflattenFromString(
+					context, stored);
+			if (key == null || !seen.add(key)) {
+				continue;
+			}
+			AppIcon icon = apps.get(key);
+			if (icon == null || isFolder(icon)) {
+				continue;
+			}
+			icons.add(icon);
+		}
+		return icons;
+	}
+
+	// Folders for the drawer. Matching names stay in folder order and the
+	// caller places the whole group above apps.
+	public List<AppIcon> folderIconsForQuery(Context context, String query) {
+		List<AppIcon> list = new ArrayList<>();
+		if (context == null || folders.isEmpty()) {
+			return list;
+		}
+		Preferences prefs = PieLauncherApp.getPrefs(context);
+		String text = query == null
+				? ""
+				: query.trim().toLowerCase(Locale.getDefault());
+		boolean searching = text.length() > 0;
+		Set<AppIcon> excluded = null;
+		if (!searching) {
+			switch (prefs.excludePie()) {
+				case Preferences.EXCLUDE_PIE_ALL:
+					excluded = new HashSet<>(menuSecondary);
+					excluded.addAll(menuPrimary);
+					break;
+				case Preferences.EXCLUDE_PIE_PRIMARY:
+					excluded = new HashSet<>(menuPrimary);
+					break;
+				default:
+					break;
+			}
+		}
+		int strategy = prefs.getSearchStrictness();
+		for (Folder folder : folders) {
+			AppIcon icon = apps.get(new LauncherItemKey(
+					folderComponentName(folder.id), null));
+			if (icon == null ||
+					(excluded != null && excluded.contains(icon))) {
+				continue;
+			}
+			if (searching && !folderNameMatches(icon.label, text, strategy)) {
+				continue;
+			}
+			list.add(icon);
+		}
+		return list;
+	}
+
+	public void setFolders(Context context, List<Folder> next) {
+		folders = next == null ? new ArrayList<Folder>() : next;
+		boolean removed = rebuildFolderIcons(context);
+		if (removed && menusRestored) {
+			store(context);
+		}
+		propagateUpdate();
+	}
+
+	private Folder folderById(long id) {
+		for (Folder folder : folders) {
+			if (folder.id == id) {
+				return folder;
+			}
+		}
+		return null;
+	}
+
+	private static boolean folderNameMatches(
+			String label,
+			String query,
+			int strategy) {
+		if (label == null) {
+			return false;
+		}
+		String subject = label.toLowerCase(Locale.getDefault());
+		switch (strategy) {
+			case Preferences.SEARCH_STRICTNESS_STARTS_WITH:
+				return subject.startsWith(query);
+			case Preferences.SEARCH_STRICTNESS_CONTAINS:
+				return subject.contains(query);
+			case Preferences.SEARCH_STRICTNESS_HAMMING:
+			default:
+				if (subject.contains(query)) {
+					return true;
+				}
+				int length = Math.min(subject.length(), query.length());
+				return length > 0 && AppSearch.hammingDistance(
+						subject, query, length) <= (length >> 1);
+		}
+	}
+
+	private boolean rebuildFolderIcons(Context context) {
+		Set<ComponentName> live = new HashSet<>();
+		for (Folder folder : folders) {
+			AppIcon icon = createFolderIcon(context, folder, apps);
+			live.add(icon.componentName);
+			apps.put(new LauncherItemKey(icon.componentName, null), icon);
+			replaceFolderInMenu(menuPrimary, icon);
+			replaceFolderInMenu(menuSecondary, icon);
+		}
+		boolean removed = removeStaleFolders(menuPrimary, live);
+		removed |= removeStaleFolders(menuSecondary, live);
+		Iterator<Map.Entry<LauncherItemKey, AppIcon>> it =
+				apps.entrySet().iterator();
+		while (it.hasNext()) {
+			AppIcon icon = it.next().getValue();
+			if (isFolder(icon) && !live.contains(icon.componentName)) {
+				it.remove();
+			}
+		}
+		return removed;
+	}
+
+	private static void injectFolders(
+			Context context,
+			Map<LauncherItemKey, AppIcon> allApps,
+			List<Folder> defined) {
+		Iterator<Map.Entry<LauncherItemKey, AppIcon>> it =
+				allApps.entrySet().iterator();
+		while (it.hasNext()) {
+			if (isFolder(it.next().getValue())) {
+				it.remove();
+			}
+		}
+		if (defined == null) {
+			return;
+		}
+		for (Folder folder : defined) {
+			AppIcon icon = createFolderIcon(context, folder, allApps);
+			allApps.put(new LauncherItemKey(icon.componentName, null), icon);
+		}
+	}
+
+	private static AppIcon createFolderIcon(
+			Context context,
+			Folder folder,
+			Map<LauncherItemKey, AppIcon> allApps) {
+		List<Bitmap> preview = new ArrayList<>();
+		for (String stored : folder.itemKeys) {
+			LauncherItemKey key = LauncherItemKey.unflattenFromString(
+					context, stored);
+			if (key == null) {
+				continue;
+			}
+			AppIcon icon = allApps.get(key);
+			if (icon == null || isFolder(icon) || icon.bitmap == null) {
+				continue;
+			}
+			preview.add(icon.bitmap);
+		}
+		FolderIcon.Cylinder cylinder = FolderIcon.create(preview);
+		AppIcon folderIcon = new AppIcon(
+				folderComponentName(folder.id),
+				folder.name,
+				cylinder.snapshot(),
+				null);
+		folderIcon.cylinder = cylinder;
+		return folderIcon;
+	}
+
+	private static void replaceFolderInMenu(MenuItems menu, AppIcon updated) {
+		ComponentName name = updated.componentName;
+		for (int i = 0, size = menu.size(); i < size; ++i) {
+			AppIcon icon = menu.get(i);
+			if (name.equals(icon.componentName)) {
+				menu.set(i, updated);
+			}
+		}
+	}
+
+	private static boolean removeStaleFolders(
+			MenuItems menu,
+			Set<ComponentName> live) {
+		Set<LauncherItemKey> stale = new HashSet<>();
+		for (AppIcon icon : menu) {
+			if (isFolder(icon) && !live.contains(icon.componentName)) {
+				stale.add(new LauncherItemKey(
+						icon.componentName, icon.userHandle));
+			}
+		}
+		if (stale.isEmpty()) {
+			return false;
+		}
+		menu.removeKeys(stale);
+		return true;
 	}
 
 	private static boolean isPackageMatch(

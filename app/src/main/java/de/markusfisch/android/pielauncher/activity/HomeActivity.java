@@ -146,6 +146,8 @@ public class HomeActivity extends Activity {
 		if (intent != null &&
 				(intent.getFlags() & Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) !=
 						Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT) {
+			// Home was pressed. Drop a pending folder pie.
+			pieView.clearPendingFolder();
 			if (isGestureNavigationEnabled()) {
 				if (Build.VERSION.SDK_INT ==
 						Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -218,6 +220,9 @@ public class HomeActivity extends Activity {
 	protected void onPause() {
 		super.onPause();
 		pausedAt = System.currentTimeMillis();
+		if (pieView != null) {
+			pieView.clearPendingFolder();
+		}
 	}
 
 	@Override
@@ -439,6 +444,7 @@ public class HomeActivity extends Activity {
 
 	private void resetHomeState() {
 		showAllAppsOnResume = false;
+		pieView.clearPendingFolder();
 		if (pieView.inEditMode()) {
 			pieView.endEditMode();
 		}

@@ -38,6 +38,17 @@
 				android:orientation="vertical">
 				<TextView
 					style="@style/CategoryHeader"
+					android:text="@string/folders_title" />
+				<de.markusfisch.android.pielauncher.widget.PreferenceView
+					style="@style/PreferenceWithSeparator"
+					android:id="@+id/folders"
+					android:text="@string/folders" />
+				<de.markusfisch.android.pielauncher.widget.PreferenceView
+					style="@style/Preference"
+					android:id="@+id/folder_animation"
+					android:text="@string/folder_animation" />
+				<TextView
+					style="@style/CategoryHeader"
 					android:text="@string/category_home" />
 				<de.markusfisch.android.pielauncher.widget.PreferenceView
 					style="@style/PreferenceWithSeparator"

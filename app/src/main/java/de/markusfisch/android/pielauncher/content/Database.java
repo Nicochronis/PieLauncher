@@ -25,6 +25,7 @@ import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,6 +60,11 @@ public class Database {
 	private static final String PINNED_SHORTCUTS = "pinned_shortcuts";
 	private static final String OWNER_PACKAGE = "owner_package";
 	private static final String SHORTCUT_ID = "shortcut_id";
+
+	private static final String FOLDERS = "folders";
+	private static final String FOLDER_ITEMS = "folder_items";
+	private static final String FOLDER_ID = "folder_id";
+	private static final String NAME = "name";
 
 	private static final String ICON_MAPPING_SETS = "icon_mapping_sets";
 	private static final String ICON_MAPPINGS = "icon_mappings";
@@ -197,7 +203,10 @@ public class Database {
 			Set<ComponentName> hiddenApps) {
 		String packageName = oldKey.componentName.getPackageName();
 		// Shortcut IDs are independent items, not activity aliases.
+		// Shortcuts and folders are not activity aliases. Treating them as
+		// one would remap a deleted folder onto whichever folder remains.
 		if (Apps.SHORTCUT_PACKAGE.equals(packageName) ||
+				Apps.FOLDER_PACKAGE.equals(packageName) ||
 				hiddenApps.contains(oldKey.componentName)) {
 			return null;
 		}
@@ -908,6 +917,7 @@ public class Database {
 			deletePackage(context, db, packageName, userHandle);
 			deleteUsage(context, db, packageName, userHandle);
 			deletePinnedShortcuts(context, db, packageName, userHandle);
+			deleteFolderItemsForPackage(db, packageName, userHandle);
 			db.setTransactionSuccessful();
 		} finally {
 			db.endTransaction();
@@ -920,10 +930,11 @@ public class Database {
 		List<ContentValues> rows = new ArrayList<>(apps.size());
 		long now = System.currentTimeMillis();
 		for (Apps.AppIcon appIcon : apps.values()) {
-			// Pinned shortcuts share the apps map but are persisted in their
-			// own table, so keep them out of the app cache.
-			if (Apps.SHORTCUT_PACKAGE.equals(
-					appIcon.componentName.getPackageName())) {
+			// Pinned shortcuts and folders share the apps map but are
+			// persisted in their own tables, so keep them out of the cache.
+			String packageName = appIcon.componentName.getPackageName();
+			if (Apps.SHORTCUT_PACKAGE.equals(packageName) ||
+					Apps.FOLDER_PACKAGE.equals(packageName)) {
 				continue;
 			}
 			byte[] icon = getIconBlob(appIcon);
@@ -1078,9 +1089,178 @@ public class Database {
 		return um != null ? um.getUserForSerialNumber(serialNumber) : null;
 	}
 
+	public List<Folder> readFolders() {
+		LinkedHashMap<Long, String> names = new LinkedHashMap<>();
+		LinkedHashMap<Long, List<String>> items = new LinkedHashMap<>();
+		SQLiteDatabase db = openHelper.getReadableDatabase();
+		Cursor cursor = db.query(FOLDERS,
+				new String[]{"id", NAME},
+				null, null, null, null,
+				POSITION + ", id");
+		try {
+			while (cursor.moveToNext()) {
+				long id = cursor.getLong(0);
+				names.put(id, cursor.getString(1));
+				items.put(id, new ArrayList<String>());
+			}
+		} finally {
+			cursor.close();
+		}
+		if (names.isEmpty()) {
+			return new ArrayList<>();
+		}
+		Cursor members = db.query(FOLDER_ITEMS,
+				new String[]{FOLDER_ID, ITEM_KEY},
+				null, null, null, null,
+				FOLDER_ID + ", " + POSITION);
+		try {
+			while (members.moveToNext()) {
+				List<String> keys = items.get(members.getLong(0));
+				String key = members.getString(1);
+				if (keys != null && key != null && key.length() > 0) {
+					keys.add(key);
+				}
+			}
+		} finally {
+			members.close();
+		}
+		List<Folder> folders = new ArrayList<>(names.size());
+		for (Map.Entry<Long, String> entry : names.entrySet()) {
+			folders.add(new Folder(
+					entry.getKey(),
+					entry.getValue(),
+					items.get(entry.getKey())));
+		}
+		return folders;
+	}
+
+	// Call on the database executor. Returns null if the folder is gone.
+	public Folder writeFolder(long id, String name, List<String> itemKeys) {
+		if (name == null) {
+			return null;
+		}
+		List<String> keys = new ArrayList<>();
+		if (itemKeys != null) {
+			for (String key : itemKeys) {
+				if (key != null && key.length() > 0) {
+					keys.add(key);
+				}
+			}
+		}
+		SQLiteDatabase db = openHelper.getWritableDatabase();
+		db.beginTransaction();
+		try {
+			if (id < 1L) {
+				ContentValues values = new ContentValues();
+				values.put(NAME, name);
+				values.put(POSITION, nextFolderPosition(db));
+				id = db.insertOrThrow(FOLDERS, null, values);
+			} else {
+				ContentValues values = new ContentValues();
+				values.put(NAME, name);
+				int updated = db.update(FOLDERS, values, "id=?",
+						new String[]{String.valueOf(id)});
+				if (updated < 1) {
+					return null;
+				}
+				db.delete(FOLDER_ITEMS, FOLDER_ID + "=?",
+						new String[]{String.valueOf(id)});
+			}
+			int position = 0;
+			for (String key : keys) {
+				ContentValues values = new ContentValues();
+				values.put(FOLDER_ID, id);
+				values.put(POSITION, position++);
+				values.put(ITEM_KEY, key);
+				db.insertOrThrow(FOLDER_ITEMS, null, values);
+			}
+			db.setTransactionSuccessful();
+		} catch (SQLException e) {
+			return null;
+		} finally {
+			db.endTransaction();
+		}
+		return new Folder(id, name, keys);
+	}
+
+	public void deleteFolder(long id) {
+		SQLiteDatabase db = openHelper.getWritableDatabase();
+		db.beginTransaction();
+		try {
+			String[] args = new String[]{String.valueOf(id)};
+			db.delete(FOLDER_ITEMS, FOLDER_ID + "=?", args);
+			db.delete(FOLDERS, "id=?", args);
+			db.setTransactionSuccessful();
+		} finally {
+			db.endTransaction();
+		}
+	}
+
+	private void deleteFolderItemsForPackage(
+			SQLiteDatabase db,
+			String packageName,
+			UserHandle userHandle) {
+		if (packageName == null) {
+			return;
+		}
+		Cursor cursor = db.query(FOLDER_ITEMS,
+				new String[]{FOLDER_ID, POSITION, ITEM_KEY},
+				null, null, null, null, null);
+		ArrayList<String[]> doomed = new ArrayList<>();
+		try {
+			while (cursor.moveToNext()) {
+				String itemKey = cursor.getString(2);
+				if (!folderItemBelongsToPackage(itemKey, packageName,
+						userHandle)) {
+					continue;
+				}
+				doomed.add(new String[]{
+						String.valueOf(cursor.getLong(0)),
+						String.valueOf(cursor.getInt(1))
+				});
+			}
+		} finally {
+			cursor.close();
+		}
+		for (String[] row : doomed) {
+			db.delete(FOLDER_ITEMS,
+					FOLDER_ID + "=? AND " + POSITION + "=?",
+					row);
+		}
+	}
+
+	private boolean folderItemBelongsToPackage(
+			String itemKey,
+			String packageName,
+			UserHandle userHandle) {
+		if (itemKey == null) {
+			return false;
+		}
+		LauncherItemKey key = LauncherItemKey.unflattenFromString(
+				context, itemKey);
+		if (key == null || key.componentName == null) {
+			return itemKey.startsWith(packageName + "/");
+		}
+		if (!packageName.equals(key.componentName.getPackageName())) {
+			return false;
+		}
+		return userHandle == null || userHandle.equals(key.userHandle);
+	}
+
+	private static int nextFolderPosition(SQLiteDatabase db) {
+		Cursor cursor = db.rawQuery(
+				"SELECT COALESCE(MAX(" + POSITION + "), -1) FROM " + FOLDERS,
+				null);
+		try {
+			return cursor.moveToFirst() ? cursor.getInt(0) + 1 : 0;
+		} finally {
+			cursor.close();
+		}
+	}
+
 	private static class OpenHelper extends SQLiteOpenHelper {
 		OpenHelper(Context context) {
-			super(context, "app_cache.db", null, 5);
+			super(context, "app_cache.db", null, 6);
 		}
 
 		@Override
@@ -1090,6 +1270,7 @@ public class Database {
 			createUsageTables(db);
 			createShortcutsTable(db);
 			createSearchPicksTable(db);
+			createFolderTables(db);
 		}
 
 		private static void createAppsTables(SQLiteDatabase db) {
@@ -1155,6 +1336,18 @@ public class Database {
 					SEARCH_PICKS + " (" + PACKAGE_NAME + ");");
 		}
 
+		private static void createFolderTables(SQLiteDatabase db) {
+			db.execSQL("CREATE TABLE " + FOLDERS + " (" +
+					"id INTEGER PRIMARY KEY AUTOINCREMENT," +
+					NAME + " TEXT NOT NULL," +
+					POSITION + " INTEGER NOT NULL);");
+			db.execSQL("CREATE TABLE " + FOLDER_ITEMS + " (" +
+					FOLDER_ID + " INTEGER NOT NULL," +
+					POSITION + " INTEGER NOT NULL," +
+					ITEM_KEY + " TEXT NOT NULL," +
+					"PRIMARY KEY (" + FOLDER_ID + "," + POSITION + "));");
+		}
+
 		private static void createShortcutsTable(SQLiteDatabase db) {
 			db.execSQL("CREATE TABLE " + PINNED_SHORTCUTS + " (" +
 					COMPONENT_NAME + " TEXT NOT NULL," +
@@ -1183,6 +1376,11 @@ public class Database {
 			}
 			if (oldVersion < 5) {
 				createSearchPicksTable(db);
+			}
+			// New tables only. menu_items is left untouched so an existing
+			// pie is still there after the upgrade.
+			if (oldVersion < 6) {
+				createFolderTables(db);
 			}
 		}
 

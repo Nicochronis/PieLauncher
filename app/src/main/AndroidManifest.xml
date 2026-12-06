@@ -58,5 +58,15 @@
 		<activity
 			android:name=".activity.HiddenAppsActivity"
 			android:exported="true"/>
+		<activity
+			android:name=".activity.FoldersActivity"
+			android:exported="false"/>
+		<activity
+			android:name=".activity.FolderEditorActivity"
+			android:exported="false"
+			android:windowSoftInputMode="adjustResize"/>
+		<activity
+			android:name=".activity.FolderAnimationActivity"
+			android:exported="false"/>
 	</application>
 </manifest>

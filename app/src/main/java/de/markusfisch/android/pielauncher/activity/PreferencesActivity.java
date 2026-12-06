@@ -104,6 +104,10 @@ public class PreferencesActivity extends Activity {
 			findViewById(R.id.hidden_apps).setOnClickListener((view) -> {
 				HiddenAppsActivity.start(this);
 			});
+			findViewById(R.id.folders).setOnClickListener(view ->
+					FoldersActivity.start(this));
+			findViewById(R.id.folder_animation).setOnClickListener(view ->
+					FolderAnimationActivity.start(this));
 		}
 
 		Window window = getWindow();

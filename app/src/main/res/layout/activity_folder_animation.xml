@@ -1,0 +1,86 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+	<de.markusfisch.android.pielauncher.widget.ScrollWithListenerView
+		android:id="@+id/content"
+		android:layout_width="match_parent"
+		android:layout_height="match_parent"
+		android:background="@color/bg_ui"
+		android:clipToPadding="false"
+		android:fillViewport="true">
+		<LinearLayout
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:orientation="vertical">
+			<de.markusfisch.android.pielauncher.widget.SliderPreference
+				android:id="@+id/folder_base_speed"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_base_speed" />
+			<de.markusfisch.android.pielauncher.widget.SliderPreference
+				android:id="@+id/folder_curve"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_curve" />
+			<de.markusfisch.android.pielauncher.widget.SliderPreference
+				android:id="@+id/folder_lfo_rate"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_lfo_rate" />
+			<de.markusfisch.android.pielauncher.widget.SliderPreference
+				android:id="@+id/folder_lfo_depth"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_lfo_depth" />
+			<de.markusfisch.android.pielauncher.widget.SliderPreference
+				android:id="@+id/folder_lfo_wave"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_lfo_wave" />
+			<de.markusfisch.android.pielauncher.widget.SliderPreference
+				android:id="@+id/folder_bubble_scale"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_bubble_scale" />
+			<de.markusfisch.android.pielauncher.widget.SliderPreference
+				android:id="@+id/folder_max_visible"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_max_visible" />
+			<de.markusfisch.android.pielauncher.widget.SwitchPreference
+				android:id="@+id/folder_fisheye"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_fisheye" />
+			<de.markusfisch.android.pielauncher.widget.SwitchPreference
+				android:id="@+id/folder_glow"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_glow" />
+			<de.markusfisch.android.pielauncher.widget.SwitchPreference
+				android:id="@+id/folder_trail"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_trail" />
+			<de.markusfisch.android.pielauncher.widget.SwitchPreference
+				android:id="@+id/folder_frosted"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_frosted" />
+			<de.markusfisch.android.pielauncher.widget.SwitchPreference
+				android:id="@+id/folder_haptic_tick"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_haptic_tick" />
+			<de.markusfisch.android.pielauncher.widget.SwitchPreference
+				android:id="@+id/folder_ease_out"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:text="@string/folder_ease_out" />
+		</LinearLayout>
+	</de.markusfisch.android.pielauncher.widget.ScrollWithListenerView>
+	<TextView
+		style="@style/Toolbar"
+		android:id="@+id/toolbar"
+		android:drawableLeft="@drawable/ic_back"
+		android:drawableStart="@drawable/ic_back"
+		android:text="@string/category_folder_animation" />
+</merge>

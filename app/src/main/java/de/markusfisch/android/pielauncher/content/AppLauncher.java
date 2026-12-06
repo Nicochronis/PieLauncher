@@ -52,6 +52,11 @@ public class AppLauncher {
 	}
 
 	public static boolean launchApp(Context context, AppIcon icon) {
+		// Folders are not activities. The pie remembers them and opens
+		// their own menu on the next touch.
+		if (Apps.isFolder(icon)) {
+			return false;
+		}
 		if (Apps.isShortcut(icon)) {
 			return launchShortcut(context, icon);
 		}
