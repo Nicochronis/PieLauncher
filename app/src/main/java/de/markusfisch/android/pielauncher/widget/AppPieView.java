@@ -581,7 +581,7 @@ public class AppPieView extends View {
 		boolean invalidate = drawPieMenu(pieCanvas, fPie, now, ad);
 		drawRenderNode(pieRenderNode, canvas);
 
-		if (PieLauncherApp.apps.isIndexing()) {
+		if (PieLauncherApp.apps.isVisiblyLoading()) {
 			drawTip(canvas, loadingTip);
 		}
 
