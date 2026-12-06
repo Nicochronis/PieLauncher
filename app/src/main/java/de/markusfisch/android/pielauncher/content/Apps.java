@@ -17,6 +17,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.os.UserHandle;
 import android.os.UserManager;
 import android.util.Base64;
@@ -30,6 +31,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import de.markusfisch.android.pielauncher.R;
 import de.markusfisch.android.pielauncher.activity.HomeActivity;
@@ -115,6 +117,8 @@ public class Apps {
 
 	private static final int RECONCILED_MENU = 1;
 	private static final int RETRY_PACKAGE = 2;
+	// Stay under SQLite's default bound-parameter limit (999).
+	private static final int MAX_PRIORITY_COMPONENTS = 500;
 
 	private final Handler handler = new Handler(Looper.getMainLooper());
 	private final HashSet<LauncherItemKey> pendingPackageRetries =
@@ -122,9 +126,21 @@ public class Apps {
 
 	private final Set<LauncherItemKey> removedPinnedShortcuts = new HashSet<>();
 
+	private final AtomicBoolean cacheRestoreStarted = new AtomicBoolean();
+
 	private UpdateListener updateListener;
 	private String drawerPackageName;
+	// True until the PackageManager index is published. The pie is drawn
+	// from the cache while this is still set. Editing stays locked because
+	// that index replaces the live menus and would drop an in-progress edit.
 	private boolean indexing = false;
+	// True until the first non-empty snapshot is published, or the index
+	// finishes with nothing to show. This is what the loading tip tracks.
+	private boolean awaitingContent = true;
+	// Bumped on the database thread and applied on the main thread so a
+	// cache post cannot overwrite a newer index result.
+	private int publishGeneration;
+	private int appliedGeneration;
 	private boolean editingMenu;
 	private boolean indexAfterEditing;
 	private boolean menusRestored;
@@ -336,7 +352,28 @@ public class Apps {
 		return indexing;
 	}
 
+	public boolean isVisiblyLoading() {
+		return awaitingContent && apps.isEmpty();
+	}
+
+	// Runs on the database thread, ahead of the activity's index, so the
+	// first frame can use cached icons. Caller must only invoke this after
+	// credential storage is unlocked.
+	public void warmFromCacheAsync(Context context) {
+		Context appContext = context.getApplicationContext();
+		PieLauncherApp.getDatabase(appContext).execute(() -> {
+			hiddenAppsStorage.restore(appContext);
+			HashSet<ComponentName> hideApps =
+					hiddenAppsStorage.copyComponentNames();
+			hideApps.add(new ComponentName(appContext, HomeActivity.class));
+			restoreAppsFromCacheOnce(appContext, hideApps);
+		});
+	}
+
 	public boolean beginMenuEdit() {
+		// Kept locked for the whole index, including after the cache is
+		// visible. The in-flight index replaces menuPrimary/menuSecondary
+		// when it finishes, which would discard an edit of the cached pie.
 		if (indexing) {
 			return false;
 		}
@@ -369,8 +406,6 @@ public class Apps {
 		}
 		indexing = true;
 		AppSnapshot newApps = new AppSnapshot();
-		final boolean needsCacheRestore =
-				apps.isEmpty() && packageNameRestriction == null;
 		// If apps haven't been indexed yet, a partial index would restore
 		// the menu against a near-empty map, causing all stored entries to
 		// be silently dropped. Fall back to a full index in that case.
@@ -397,8 +432,11 @@ public class Apps {
 			hideApps.add(new ComponentName(context, HomeActivity.class));
 			Map<LauncherItemKey, AppIcon> oldPackageApps =
 					getPackageApps(oldApps, packageRestriction, userRestriction);
-			if (needsCacheRestore) {
-				restoreAppsFromCache(context, hideApps);
+			if (packageRestriction == null) {
+				// No-op when Application.onCreate already restored the cache
+				// on this same executor, which is what keeps the posts ordered
+				// ahead of the full index below.
+				restoreAppsFromCacheOnce(context, hideApps);
 			}
 			indexApps(context,
 					packageRestriction,
@@ -435,7 +473,7 @@ public class Apps {
 						userRestriction,
 						newApps);
 			}
-			handler.post(() -> updateApps(context, newApps, menus, true));
+			postSnapshot(context, newApps, menus, true);
 			if ((reconciliation & RETRY_PACKAGE) != 0) {
 				handler.postDelayed(() -> updatePackageAsync(context,
 						packageRestriction, userRestriction), 1000L);
@@ -667,25 +705,136 @@ public class Apps {
 		}
 	}
 
+	private void restoreAppsFromCacheOnce(
+			Context context,
+			HashSet<ComponentName> hideApps) {
+		if (!cacheRestoreStarted.compareAndSet(false, true)) {
+			return;
+		}
+		restoreAppsFromCache(context, hideApps);
+	}
+
 	private void restoreAppsFromCache(
 			Context context,
 			HashSet<ComponentName> hideApps) {
-		AppSnapshot cachedApps = new AppSnapshot();
-		PieLauncherApp.getDatabase(context).restoreApps(context, cachedApps);
-		injectPinnedShortcuts(context, cachedApps, null);
-		removeApps(cachedApps, hideApps);
-		Menus menus = compileMenus(context, cachedApps);
-		handler.post(() -> updateApps(context, cachedApps, menus, false));
+		Database database = PieLauncherApp.getDatabase(context);
+		HashSet<String> pieComponents = new HashSet<>();
+		database.collectMenuComponentNames(MENU_PRIMARY, pieComponents);
+		database.collectMenuComponentNames(MENU_SECONDARY, pieComponents);
+		boolean prioritize = !pieComponents.isEmpty() &&
+				pieComponents.size() <= MAX_PRIORITY_COMPONENTS;
+		AppSnapshot cached = new AppSnapshot();
+		// AppIcon does not define equals, so this matches the published
+		// instances. A launch may be writing those from the main thread.
+		HashSet<AppIcon> published = new HashSet<>();
+		if (prioritize) {
+			loadCachedApps(database, context, cached, pieComponents, false);
+			removeApps(cached, hideApps);
+			database.restoreFrecency(context, cached);
+			database.restoreSearchPicks(context, cached);
+			// Defaults would be built from this partial map and then stored,
+			// replacing the user's menu. Only the full cache may do that.
+			Menus pieMenus = compileMenus(context, cached, false);
+			if (hasVisiblePieIcon(pieMenus)) {
+				published.addAll(cached.values());
+				// Copy before posting. updateApps mutates the posted snapshot
+				// on the main thread while this thread keeps reading.
+				AppSnapshot rest = new AppSnapshot(cached);
+				postSnapshot(context, cached, pieMenus, false);
+				cached = rest;
+			}
+		}
+		int alreadyLoaded = cached.size();
+		// The pie is already posted. Decode the rest of the drawer below
+		// the UI thread so that first frame is not stuck behind it.
+		boolean yieldToUi = !published.isEmpty();
+		int previousPriority = yieldToUi
+				? Process.getThreadPriority(Process.myTid())
+				: 0;
+		if (yieldToUi) {
+			Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+		}
+		try {
+			loadCachedApps(database, context, cached,
+					prioritize ? pieComponents : null,
+					prioritize);
+		} finally {
+			if (yieldToUi) {
+				Process.setThreadPriority(previousPriority);
+			}
+		}
+		removeApps(cached, hideApps);
+		if (cached.isEmpty() ||
+				(!published.isEmpty() && cached.size() == alreadyLoaded)) {
+			// Nothing new to draw. An empty cache leaves the tip up until
+			// the full index publishes.
+			return;
+		}
+		database.restoreFrecency(context, cached,
+				published.isEmpty() ? null : published);
+		database.restoreSearchPicks(context, cached,
+				published.isEmpty() ? null : published);
+		postSnapshot(context, cached, compileMenus(context, cached, true),
+				false);
+	}
+
+	private boolean hasVisiblePieIcon(Menus menus) {
+		return hasVisiblePieIcon(menus.primary) ||
+				hasVisiblePieIcon(menus.secondary);
+	}
+
+	private boolean hasVisiblePieIcon(List<AppIcon> menu) {
+		for (int i = 0, size = menu.size(); i < size; ++i) {
+			if (!isDrawerIcon(menu.get(i))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static void loadCachedApps(
+			Database database,
+			Context context,
+			Map<LauncherItemKey, AppIcon> apps,
+			Set<String> componentNames,
+			boolean excludeComponents) {
+		database.readCachedApps(context, apps, componentNames,
+				excludeComponents);
+		database.restorePinnedShortcuts(context, apps, componentNames,
+				excludeComponents);
+	}
+
+	private void postSnapshot(
+			Context context,
+			AppSnapshot snapshot,
+			Menus menus,
+			boolean done) {
+		int generation = ++publishGeneration;
+		handler.post(() -> {
+			if (generation < appliedGeneration) {
+				return;
+			}
+			appliedGeneration = generation;
+			updateApps(context, snapshot, menus, done);
+		});
 	}
 
 	private Menus compileMenus(
 			Context context,
 			Map<LauncherItemKey, AppIcon> newApps) {
+		return compileMenus(context, newApps, true);
+	}
+
+	private Menus compileMenus(
+			Context context,
+			Map<LauncherItemKey, AppIcon> newApps,
+			boolean allowDefaults) {
 		return new Menus(
 				getPrimaryMenu(context, newApps,
 						PieLauncherApp.getPrefs(context).openListWith() ==
-								Preferences.OPEN_LIST_WITH_ICON),
-				getSecondaryMenu(context, newApps));
+								Preferences.OPEN_LIST_WITH_ICON,
+						allowDefaults),
+				getSecondaryMenu(context, newApps, allowDefaults));
 	}
 
 	private void updateApps(
@@ -717,6 +866,9 @@ public class Apps {
 		menuPrimary.replaceWith(menus.primary);
 		menuSecondary.replaceWith(menus.secondary);
 		menusRestored = true;
+		if (done || !apps.isEmpty()) {
+			awaitingContent = false;
+		}
 		if (done) {
 			indexing = false;
 			removedPinnedShortcuts.clear();
@@ -905,7 +1057,8 @@ public class Apps {
 
 	private MenuItems getPrimaryMenu(Context context,
 			Map<LauncherItemKey, AppIcon> allApps,
-			boolean useDrawerIcon) {
+			boolean useDrawerIcon,
+			boolean allowDefaults) {
 		AppIcon drawerIcon = useDrawerIcon
 				? addDrawerIcon(context, allApps)
 				: null;
@@ -919,7 +1072,7 @@ public class Apps {
 		} else {
 			drawerPackageName = null;
 		}
-		if (menu.isEmpty() && !menu.hasUnavailableItems()) {
+		if (allowDefaults && menu.isEmpty() && !menu.hasUnavailableItems()) {
 			MenuDefaults.createInitialMenu(menu, allApps,
 					context.getPackageManager());
 			MenuStorage.store(context, MENU_PRIMARY, menu);
@@ -929,10 +1082,11 @@ public class Apps {
 
 	private MenuItems getSecondaryMenu(
 			Context context,
-			Map<LauncherItemKey, AppIcon> allApps) {
+			Map<LauncherItemKey, AppIcon> allApps,
+			boolean allowDefaults) {
 		MenuItems menu = MenuStorage.restore(context,
 				MENU_SECONDARY, allApps);
-		if (menu.isEmpty() && !menu.hasUnavailableItems()) {
+		if (allowDefaults && menu.isEmpty() && !menu.hasUnavailableItems()) {
 			// Just add a few apps so users aren't confused by an empty menu.
 			MenuDefaults.createMenuForPopularApps(menu, allApps, 4);
 			MenuStorage.store(context, MENU_SECONDARY, menu);
@@ -951,6 +1105,14 @@ public class Apps {
 		if (icon == null) {
 			icon = Converter.getDrawable(
 					context.getResources(), R.drawable.ic_drawer);
+		}
+		// The second cache pass compiles the menu again. Reuse the icon
+		// already published so that pass does not swap the instance under
+		// an open pie.
+		LauncherItemKey key = new LauncherItemKey(componentName, null);
+		AppIcon existing = allApps.get(key);
+		if (existing != null) {
+			return existing;
 		}
 		return addApp(allApps,
 				componentName,

@@ -157,6 +157,40 @@ public class Database {
 		return icons;
 	}
 
+	// Component names referenced by a stored pie, without decoding icons.
+	// Item keys are a flattened component, plus "#serial" for other users.
+	public void collectMenuComponentNames(String menuName, Set<String> out) {
+		Cursor cursor = openHelper.getReadableDatabase().query(MENU_ITEMS,
+				new String[]{ITEM_KEY},
+				MENU_NAME + "=?",
+				new String[]{menuName},
+				null,
+				null,
+				null);
+		try {
+			while (cursor.moveToNext()) {
+				String flattened = componentFlattenFromItemKey(
+						cursor.getString(0));
+				if (flattened != null) {
+					out.add(flattened);
+				}
+			}
+		} finally {
+			cursor.close();
+		}
+	}
+
+	private static String componentFlattenFromItemKey(String itemKey) {
+		if (itemKey == null || itemKey.length() == 0) {
+			return null;
+		}
+		int sep = itemKey.indexOf('#');
+		String flattened = sep < 0 ? itemKey : itemKey.substring(0, sep);
+		return ComponentName.unflattenFromString(flattened) != null
+				? flattened
+				: null;
+	}
+
 	private static Apps.AppIcon findNewAlias(
 			Map<LauncherItemKey, Apps.AppIcon> allApps,
 			LauncherItemKey oldKey,
@@ -268,10 +302,19 @@ public class Database {
 	public void restorePinnedShortcuts(
 			Context context,
 			Map<LauncherItemKey, Apps.AppIcon> apps) {
-		Cursor cursor = openHelper.getReadableDatabase().query(PINNED_SHORTCUTS,
+		restorePinnedShortcuts(context, apps, null, false);
+	}
+
+	public void restorePinnedShortcuts(
+			Context context,
+			Map<LauncherItemKey, Apps.AppIcon> apps,
+			Set<String> componentNames,
+			boolean excludeComponents) {
+		Cursor cursor = queryByComponent(PINNED_SHORTCUTS,
 				new String[]{COMPONENT_NAME, USER_SERIAL, OWNER_PACKAGE,
 						SHORTCUT_ID, LABEL, ICON},
-				null, null, null, null, null);
+				componentNames,
+				excludeComponents);
 		try {
 			while (cursor.moveToNext()) {
 				ComponentName componentName =
@@ -580,17 +623,26 @@ public class Database {
 	public void restoreApps(
 			Context context,
 			Map<LauncherItemKey, Apps.AppIcon> apps) {
+		readCachedApps(context, apps, null, false);
+		restoreFrecency(context, apps);
+		restoreSearchPicks(context, apps);
+	}
+
+	// componentNames == null reads every row. Otherwise it is an allow-list,
+	// or a deny-list when excludeComponents is set. Icons already in the map
+	// stay there, so a second pass can add everything the first pass skipped.
+	public void readCachedApps(
+			Context context,
+			Map<LauncherItemKey, Apps.AppIcon> apps,
+			Set<String> componentNames,
+			boolean excludeComponents) {
 		if (apps instanceof AppSnapshot) {
 			((AppSnapshot) apps).provisional = true;
 		}
-		SQLiteDatabase db = openHelper.getReadableDatabase();
-		Cursor cursor = db.query(APPS,
+		Cursor cursor = queryByComponent(APPS,
 				new String[]{COMPONENT_NAME, USER_SERIAL, LABEL, ICON},
-				null,
-				null,
-				null,
-				null,
-				null);
+				componentNames,
+				excludeComponents);
 		try {
 			while (cursor.moveToNext()) {
 				ComponentName componentName =
@@ -628,14 +680,24 @@ public class Database {
 		} finally {
 			cursor.close();
 		}
-		restoreFrecency(context, apps);
-		restoreSearchPicks(context, apps);
 	}
 
 	public void restoreFrecency(
 			Context context,
 			Map<LauncherItemKey, Apps.AppIcon> apps) {
+		restoreFrecency(context, apps, null);
+	}
+
+	// leaveUntouched icons are already on screen. Writing their scores from
+	// this thread would race a launch recorded after they were published.
+	public void restoreFrecency(
+			Context context,
+			Map<LauncherItemKey, Apps.AppIcon> apps,
+			Set<Apps.AppIcon> leaveUntouched) {
 		for (Apps.AppIcon appIcon : apps.values()) {
+			if (leaveUntouched != null && leaveUntouched.contains(appIcon)) {
+				continue;
+			}
 			appIcon.frecencyScore = 0d;
 			appIcon.frecencyUpdatedAt = 0L;
 		}
@@ -646,10 +708,12 @@ public class Database {
 			while (cursor.moveToNext()) {
 				Apps.AppIcon appIcon = getAppIcon(context, apps,
 						cursor.getString(0), cursor.getLong(1));
-				if (appIcon != null) {
-					appIcon.frecencyScore = cursor.getDouble(2);
-					appIcon.frecencyUpdatedAt = cursor.getLong(3);
+				if (appIcon == null || (leaveUntouched != null &&
+						leaveUntouched.contains(appIcon))) {
+					continue;
 				}
+				appIcon.frecencyScore = cursor.getDouble(2);
+				appIcon.frecencyUpdatedAt = cursor.getLong(3);
 			}
 		} finally {
 			cursor.close();
@@ -659,7 +723,17 @@ public class Database {
 	public void restoreSearchPicks(
 			Context context,
 			Map<LauncherItemKey, Apps.AppIcon> apps) {
+		restoreSearchPicks(context, apps, null);
+	}
+
+	public void restoreSearchPicks(
+			Context context,
+			Map<LauncherItemKey, Apps.AppIcon> apps,
+			Set<Apps.AppIcon> leaveUntouched) {
 		for (Apps.AppIcon appIcon : apps.values()) {
+			if (leaveUntouched != null && leaveUntouched.contains(appIcon)) {
+				continue;
+			}
 			appIcon.searchPicks = null;
 		}
 		long minUpdatedAt = System.currentTimeMillis() -
@@ -674,7 +748,8 @@ public class Database {
 			while (cursor.moveToNext()) {
 				Apps.AppIcon appIcon = getAppIcon(context, apps,
 						cursor.getString(1), cursor.getLong(2));
-				if (appIcon == null) {
+				if (appIcon == null || (leaveUntouched != null &&
+						leaveUntouched.contains(appIcon))) {
 					continue;
 				}
 				if (appIcon.searchPicks == null) {
@@ -686,6 +761,33 @@ public class Database {
 		} finally {
 			cursor.close();
 		}
+	}
+
+	private Cursor queryByComponent(
+			String table,
+			String[] columns,
+			Set<String> componentNames,
+			boolean excludeComponents) {
+		String selection = null;
+		String[] args = null;
+		if (componentNames != null && !componentNames.isEmpty()) {
+			StringBuilder marks = new StringBuilder(
+					componentNames.size() * 2);
+			args = new String[componentNames.size()];
+			int index = 0;
+			for (String name : componentNames) {
+				if (index > 0) {
+					marks.append(',');
+				}
+				marks.append('?');
+				args[index++] = name;
+			}
+			selection = COMPONENT_NAME +
+					(excludeComponents ? " NOT IN (" : " IN (") +
+					marks + ")";
+		}
+		return openHelper.getReadableDatabase().query(
+				table, columns, selection, args, null, null, null);
 	}
 
 	public void recordLaunchAsync(Apps.AppIcon appIcon) {
