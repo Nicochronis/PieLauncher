@@ -5,6 +5,7 @@
 * Search the app list while editing a folder
 * Show a folder's apps in a ring that turns while the slice is highlighted
 * Name folders on the pie and tune the ring from settings
+* Speed the folder ring up sharply toward the rim
 
 ## 1.29.0
 * Add an option to show app shortcuts in search
