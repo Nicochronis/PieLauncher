@@ -1,101 +1,262 @@
 package de.markusfisch.android.pielauncher.graphics;
 
+import android.annotation.TargetApi;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
-import android.graphics.RectF;
+import android.os.Build;
+import android.os.SystemClock;
 
 import java.util.List;
 
-// A folder glyph with up to four of the contained app icons and the name,
-// so a folder is recognizable on the pie and in the drawer.
+// A circular window onto a ring of the folder's app icons. The bitmap is
+// the ring at rest. While the pie highlights the folder, the same cached
+// icons are drawn live so the ring can turn without allocating.
 public final class FolderIcon {
-	public static final int PREVIEW_LIMIT = 4;
-
 	private static final int SIZE = 192;
-	private static final int COLOR_BODY = 0xff134dca;
-	private static final int COLOR_TAB = 0xff3d6fe0;
-	private static final int COLOR_POCKET = 0x33ffffff;
+	private static final int SCALED = 128;
+	private static final int COLOR_DISC = 0xff10245a;
+	private static final int COLOR_RIM = 0xff9eb6ff;
+	private static final long STEP_MILLIS = 420L;
+	private static final float BEZIER = 0.55228475f;
+
+	private static final Path UNIT_CIRCLE = new Path();
+	private static final Rect SNAPSHOT = new Rect(0, 0, SIZE, SIZE);
+
+	static {
+		// Unit circle at the origin. addCircle() needs API 21.
+		UNIT_CIRCLE.moveTo(0f, -1f);
+		UNIT_CIRCLE.cubicTo(BEZIER, -1f, 1f, -BEZIER, 1f, 0f);
+		UNIT_CIRCLE.cubicTo(1f, BEZIER, BEZIER, 1f, 0f, 1f);
+		UNIT_CIRCLE.cubicTo(-BEZIER, 1f, -1f, BEZIER, -1f, 0f);
+		UNIT_CIRCLE.cubicTo(-1f, -BEZIER, -BEZIER, -1f, 0f, -1f);
+		UNIT_CIRCLE.close();
+	}
 
 	private FolderIcon() {
 	}
 
-	public static Bitmap create(String name, List<Bitmap> icons) {
-		Bitmap bitmap = Bitmap.createBitmap(
-				SIZE, SIZE, Bitmap.Config.ARGB_8888);
-		Canvas canvas = new Canvas(bitmap);
-		Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-		paint.setStyle(Paint.Style.FILL);
-		paint.setColor(COLOR_BODY);
-		RectF body = new RectF(8f, 48f, SIZE - 8f, SIZE - 8f);
-		canvas.drawRoundRect(body, 28f, 28f, paint);
-		paint.setColor(COLOR_TAB);
-		RectF tab = new RectF(8f, 22f, SIZE * 0.48f, 62f);
-		canvas.drawRoundRect(tab, 14f, 14f, paint);
-		paint.setColor(COLOR_BODY);
-		canvas.drawRect(8f, 46f, SIZE * 0.42f, 64f, paint);
-		paint.setColor(COLOR_POCKET);
-		canvas.drawRoundRect(
-				new RectF(24f, 68f, SIZE - 24f, SIZE - 46f),
-				16f, 16f, paint);
+	public static Cylinder create(List<Bitmap> icons) {
+		return new Cylinder(icons);
+	}
 
-		int count = icons == null ? 0 : Math.min(PREVIEW_LIMIT, icons.size());
-		int drawn = 0;
-		if (count > 0) {
-			Paint iconPaint = new Paint(
-					Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-			int grid = count == 1 ? 1 : 2;
-			int rows = count > 2 ? 2 : 1;
-			int gap = 8;
-			int left0 = 36;
-			int top0 = 76;
-			int availW = SIZE - left0 * 2;
-			int availH = SIZE - top0 - 52;
-			int cellW = (availW - gap * (grid - 1)) / grid;
-			int cellH = (availH - gap * (rows - 1)) / rows;
-			int cell = Math.min(cellW, cellH);
-			int gridWidth = cell * grid + gap * (grid - 1);
-			int originX = (SIZE - gridWidth) / 2;
-			for (int i = 0; i < count; ++i) {
-				Bitmap icon = icons.get(i);
-				if (icon == null || icon.isRecycled()) {
-					continue;
+	public static final class Cylinder {
+		private final Bitmap[] icons;
+		private final int count;
+		private final Paint paint = new Paint(
+				Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+		private final Path clip = new Path();
+		private final Matrix matrix = new Matrix();
+		private final Rect iconDest = new Rect();
+		private boolean active;
+		private long spinStart;
+
+		private Cylinder(List<Bitmap> sources) {
+			int n = sources == null ? 0 : sources.size();
+			Bitmap[] scaled = new Bitmap[n];
+			int kept = 0;
+			for (int i = 0; i < n; ++i) {
+				Bitmap bitmap = scale(sources.get(i));
+				if (bitmap != null) {
+					scaled[kept++] = bitmap;
 				}
-				int col = drawn % grid;
-				int row = drawn / grid;
-				int left = originX + col * (cell + gap);
-				int top = top0 + row * (cell + gap);
-				if (count == 1) {
-					left = (SIZE - cell) / 2;
-				}
-				canvas.drawBitmap(icon, null,
-						new Rect(left, top, left + cell, top + cell),
-						iconPaint);
-				++drawn;
+			}
+			if (kept == n) {
+				icons = scaled;
+			} else {
+				icons = new Bitmap[kept];
+				System.arraycopy(scaled, 0, icons, 0, kept);
+			}
+			count = kept;
+		}
+
+		public boolean canSpin() {
+			return count >= 3;
+		}
+
+		public boolean isActive() {
+			return active;
+		}
+
+		public void setActive(boolean active) {
+			if (!canSpin() || active == this.active) {
+				return;
+			}
+			this.active = active;
+			if (active) {
+				spinStart = SystemClock.uptimeMillis();
 			}
 		}
 
-		paint.setColor(0xffffffff);
-		paint.setTextAlign(Paint.Align.CENTER);
-		paint.setTextSize(22f);
-		String label = name == null ? "" : name;
-		canvas.drawText(fit(label, paint, SIZE - 28f),
-				SIZE / 2f, SIZE - 18f, paint);
-		return bitmap;
-	}
+		public Bitmap snapshot() {
+			Bitmap bitmap = Bitmap.createBitmap(
+					SIZE, SIZE, Bitmap.Config.ARGB_8888);
+			boolean was = active;
+			active = false;
+			draw(new Canvas(bitmap), SNAPSHOT, 255);
+			active = was;
+			return bitmap;
+		}
 
-	private static String fit(String text, Paint paint, float maxWidth) {
-		if (text.length() == 0 || paint.measureText(text) <= maxWidth) {
-			return text;
+		public void draw(Canvas canvas, Rect bounds, int alpha) {
+			if (alpha <= 0 || bounds.width() < 2 || bounds.height() < 2) {
+				return;
+			}
+			float cx = bounds.exactCenterX();
+			float cy = bounds.exactCenterY();
+			float windowR = Math.min(bounds.width(), bounds.height()) * 0.46f;
+			canvas.save();
+			clipToCircle(canvas, cx, cy, windowR);
+			paint.setStyle(Paint.Style.FILL);
+			paint.setColor(COLOR_DISC);
+			paint.setAlpha(alpha);
+			canvas.drawCircle(cx, cy, windowR, paint);
+			if (count >= 3) {
+				drawRing(canvas, cx, cy, windowR, alpha);
+			} else if (count == 2) {
+				drawCentered(canvas, cx, cy, windowR, alpha, 0.9f, true);
+			} else if (count == 1) {
+				drawCentered(canvas, cx, cy, windowR, alpha, 1.25f, false);
+			}
+			canvas.restore();
+			paint.setStyle(Paint.Style.STROKE);
+			paint.setStrokeWidth(Math.max(1f, windowR * 0.08f));
+			paint.setColor(COLOR_RIM);
+			paint.setAlpha(alpha);
+			canvas.drawCircle(cx, cy, windowR, paint);
+			paint.setStyle(Paint.Style.FILL);
 		}
-		String ellipsis = "...";
-		float ellipsisWidth = paint.measureText(ellipsis);
-		int end = text.length();
-		while (end > 0 &&
-				paint.measureText(text, 0, end) + ellipsisWidth > maxWidth) {
-			--end;
+
+		private void drawCentered(
+				Canvas canvas,
+				float cx,
+				float cy,
+				float windowR,
+				int alpha,
+				float scale,
+				boolean pair) {
+			float size = windowR * scale;
+			float top = cy - size * 0.5f;
+			if (!pair) {
+				blit(canvas, 0, cx - size * 0.5f, top, size, alpha);
+				return;
+			}
+			float gap = size * 0.1f;
+			float total = size * 2f + gap;
+			float left = cx - total * 0.5f;
+			blit(canvas, 0, left, top, size, alpha);
+			blit(canvas, 1, left + size + gap, top, size, alpha);
 		}
-		return end == 0 ? ellipsis : text.substring(0, end) + ellipsis;
+
+		private void drawRing(
+				Canvas canvas,
+				float cx,
+				float cy,
+				float windowR,
+				int alpha) {
+			double step = Math.PI * 2d / count;
+			double spin = 0d;
+			if (active) {
+				spin = (SystemClock.uptimeMillis() - spinStart) /
+						(double) STEP_MILLIS * step;
+			}
+			float ringR = windowR / (2f * (float) Math.sin(step * 0.5d));
+			float iconSize = windowR * 0.86f;
+			float reach = windowR + iconSize * 0.5f;
+			float reachSq = reach * reach;
+			int closest = 0;
+			float closestDist = Float.MAX_VALUE;
+			for (int i = 0; i < count; ++i) {
+				float dist = centerDistSq(ringR, step * i + spin);
+				if (dist < closestDist) {
+					closestDist = dist;
+					closest = i;
+				}
+			}
+			for (int i = 0; i < count; ++i) {
+				if (i != closest) {
+					drawOnRing(canvas, i, cx, cy, ringR, step * i + spin,
+							iconSize, reachSq, alpha);
+				}
+			}
+			drawOnRing(canvas, closest, cx, cy, ringR, step * closest + spin,
+					iconSize, reachSq, alpha);
+		}
+
+		private void drawOnRing(
+				Canvas canvas,
+				int index,
+				float cx,
+				float cy,
+				float ringR,
+				double theta,
+				float iconSize,
+				float reachSq,
+				int alpha) {
+			float x = cx + ringR * (float) Math.sin(theta);
+			float y = cy + ringR * (float) (1d - Math.cos(theta));
+			float dx = x - cx;
+			float dy = y - cy;
+			if (dx * dx + dy * dy > reachSq) {
+				return;
+			}
+			blit(canvas, index, x - iconSize * 0.5f, y - iconSize * 0.5f,
+					iconSize, alpha);
+		}
+
+		private static float centerDistSq(float ringR, double theta) {
+			float x = ringR * (float) Math.sin(theta);
+			float y = ringR * (float) (1d - Math.cos(theta));
+			return x * x + y * y;
+		}
+
+		private void blit(
+				Canvas canvas,
+				int index,
+				float left,
+				float top,
+				float size,
+				int alpha) {
+			Bitmap bitmap = icons[index];
+			if (bitmap == null || bitmap.isRecycled()) {
+				return;
+			}
+			int l = Math.round(left);
+			int t = Math.round(top);
+			int s = Math.round(size);
+			iconDest.set(l, t, l + s, t + s);
+			paint.setAlpha(alpha);
+			canvas.drawBitmap(bitmap, null, iconDest, paint);
+		}
+
+		private void clipToCircle(Canvas canvas, float cx, float cy, float r) {
+			clip.rewind();
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+				addCircle(cx, cy, r);
+			} else {
+				matrix.setScale(r, r);
+				matrix.postTranslate(cx, cy);
+				UNIT_CIRCLE.transform(matrix, clip);
+			}
+			canvas.clipPath(clip);
+		}
+
+		@TargetApi(Build.VERSION_CODES.LOLLIPOP)
+		private void addCircle(float cx, float cy, float r) {
+			clip.addCircle(cx, cy, r, Path.Direction.CW);
+		}
+
+		private static Bitmap scale(Bitmap src) {
+			if (src == null || src.isRecycled()) {
+				return null;
+			}
+			if (src.getWidth() == SCALED && src.getHeight() == SCALED) {
+				return src;
+			}
+			return Bitmap.createScaledBitmap(src, SCALED, SCALED, true);
+		}
 	}
 }

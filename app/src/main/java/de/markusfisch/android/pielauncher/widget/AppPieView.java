@@ -230,6 +230,8 @@ public class AppPieView extends View {
 	private long pendingFolderId = -1L;
 	private boolean folderPieActive;
 	private boolean restoreMainAfterFolder;
+	private boolean pieTouchDown;
+	private Apps.AppIcon spinningFolder;
 
 	public AppPieView(Context context, AttributeSet attr) {
 		super(context, attr);
@@ -716,9 +718,11 @@ public class AppPieView extends View {
 						switch (mode) {
 							case MODE_PIE:
 								if (inDeadZone()) {
+									pieTouchDown = false;
 									initExpandPanel(event, eventTime);
 									return true;
 								}
+								pieTouchDown = true;
 								openMenu(eventTime);
 								break;
 							case MODE_LIST:
@@ -757,6 +761,10 @@ public class AppPieView extends View {
 							lastActionUp = event.getEventTime();
 							cancelSpin();
 							cancelExpandPanel();
+							// The ring only turns while the finger is down.
+							if (stopFolderSpin()) {
+								invalidate();
+							}
 						} else if (mode == MODE_LIST) {
 							cancelLongPress();
 							cancelDragDownList();
@@ -775,6 +783,7 @@ public class AppPieView extends View {
 						if (mode == MODE_PIE) {
 							cancelSpin();
 							cancelExpandPanel();
+							stopFolderSpin();
 							if (folderPieActive) {
 								clearPendingFolder();
 							}
@@ -2547,6 +2556,9 @@ public class AppPieView extends View {
 
 		boolean switching = !outgoingPieIcons.isEmpty() && animateInOut && ad > 0;
 		float t = switching ? Math.max(0f, (now - lastCircleAt) / ad) : 1f;
+		// Decide before drawing so a highlighted folder turns on this frame
+		// and a released one is already back to the still bitmap.
+		boolean spin = updateFolderSpin();
 		if (t < 1f) {
 			drawCircleTransition(canvas, t, f);
 		} else {
@@ -2561,7 +2573,44 @@ public class AppPieView extends View {
 			performHapticFeedbackIfAllowed(HAPTIC_FEEDBACK_CHOICE);
 		}
 
-		return f < 1f || t < 1f;
+		return f < 1f || t < 1f || spin;
+	}
+
+	// Turns the highlighted folder's ring and asks for another frame only
+	// while the finger is still on that slice.
+	private boolean updateFolderSpin() {
+		Apps.AppIcon next = null;
+		if (pieTouchDown && mode == MODE_PIE) {
+			int index = pieMenu.getSelectedIcon();
+			if (index >= 0 && index < pieMenu.icons.size()) {
+				Apps.AppIcon icon = pieMenu.icons.get(index);
+				if (icon.cylinder != null && icon.cylinder.canSpin()) {
+					next = icon;
+				}
+			}
+		}
+		if (spinningFolder != next) {
+			if (spinningFolder != null && spinningFolder.cylinder != null) {
+				spinningFolder.cylinder.setActive(false);
+			}
+			spinningFolder = next;
+			if (next != null) {
+				next.cylinder.setActive(true);
+			}
+		}
+		return next != null;
+	}
+
+	private boolean stopFolderSpin() {
+		pieTouchDown = false;
+		if (spinningFolder == null) {
+			return false;
+		}
+		if (spinningFolder.cylinder != null) {
+			spinningFolder.cylinder.setActive(false);
+		}
+		spinningFolder = null;
+		return true;
 	}
 
 	private void drawCircleTransition(Canvas canvas, float t, float f) {

@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ShortcutInfo;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -71,6 +72,30 @@ public class Apps {
 		// using these two values instead of starting a launcher activity.
 		public String shortcutId;
 		public String shortcutPackage;
+
+		// Set for folders. The bitmap is the ring at rest; while the pie
+		// highlights the slice the cylinder draws itself and turns.
+		public FolderIcon.Cylinder cylinder;
+
+		@Override
+		public void draw(
+				Canvas canvas,
+				double iconSize,
+				int centerX,
+				int centerY) {
+			if (cylinder != null && cylinder.isActive()) {
+				int s = (int) iconSize >> 1;
+				if (s < 1) {
+					return;
+				}
+				int left = centerX - s;
+				int top = centerY - s;
+				rect.set(left, top, left + (s << 1), top + (s << 1));
+				cylinder.draw(canvas, rect, CanvasPieMenu.paint.getAlpha());
+				return;
+			}
+			super.draw(canvas, iconSize, centerX, centerY);
+		}
 
 		AppIcon(ComponentName componentName,
 				String label,
@@ -1191,9 +1216,6 @@ public class Apps {
 			Map<LauncherItemKey, AppIcon> allApps) {
 		List<Bitmap> preview = new ArrayList<>();
 		for (String stored : folder.itemKeys) {
-			if (preview.size() == FolderIcon.PREVIEW_LIMIT) {
-				break;
-			}
 			LauncherItemKey key = LauncherItemKey.unflattenFromString(
 					context, stored);
 			if (key == null) {
@@ -1205,11 +1227,14 @@ public class Apps {
 			}
 			preview.add(icon.bitmap);
 		}
-		return new AppIcon(
+		FolderIcon.Cylinder cylinder = FolderIcon.create(preview);
+		AppIcon folderIcon = new AppIcon(
 				folderComponentName(folder.id),
 				folder.name,
-				FolderIcon.create(folder.name, preview),
+				cylinder.snapshot(),
 				null);
+		folderIcon.cylinder = cylinder;
+		return folderIcon;
 	}
 
 	private static void replaceFolderInMenu(MenuItems menu, AppIcon updated) {

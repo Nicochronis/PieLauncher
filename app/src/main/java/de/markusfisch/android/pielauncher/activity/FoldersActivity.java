@@ -111,22 +111,24 @@ public class FoldersActivity extends Activity {
 	}
 
 	private Bitmap preview(Folder folder) {
+		Apps.AppIcon icon = PieLauncherApp.apps.apps.get(new LauncherItemKey(
+				Apps.folderComponentName(folder.id), null));
+		if (icon != null && icon.bitmap != null) {
+			return icon.bitmap;
+		}
 		ArrayList<Bitmap> icons = new ArrayList<>();
 		for (String stored : folder.itemKeys) {
-			if (icons.size() == FolderIcon.PREVIEW_LIMIT) {
-				break;
-			}
 			LauncherItemKey key = LauncherItemKey.unflattenFromString(
 					this, stored);
 			if (key == null) {
 				continue;
 			}
-			Apps.AppIcon icon = PieLauncherApp.apps.apps.get(key);
-			if (icon != null && icon.bitmap != null && !Apps.isFolder(icon)) {
-				icons.add(icon.bitmap);
+			Apps.AppIcon app = PieLauncherApp.apps.apps.get(key);
+			if (app != null && app.bitmap != null && !Apps.isFolder(app)) {
+				icons.add(app.bitmap);
 			}
 		}
-		return FolderIcon.create(folder.name, icons);
+		return FolderIcon.create(icons).snapshot();
 	}
 
 	private void showOptions(Folder folder) {
