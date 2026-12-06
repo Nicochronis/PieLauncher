@@ -2592,7 +2592,7 @@ public class AppPieView extends View {
 	}
 
 	private void fillFolderStyle() {
-		folderStyle.baseSteps = prefs.folderBaseSteps();
+		folderStyle.baseRevs = prefs.folderBaseRevs();
 		folderStyle.curve = prefs.folderCurveK();
 		folderStyle.lfoHz = prefs.folderLfoHz();
 		folderStyle.depthMax = prefs.folderLfoDepthMax();

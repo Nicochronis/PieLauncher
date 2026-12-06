@@ -45,8 +45,8 @@ public final class FolderIcon {
 	// Filled by the pie each frame from the current settings. One instance
 	// is reused so the draw path does not allocate.
 	public static final class Style {
-		public float baseSteps = 1.15f;
-		public float curve = 1.8f;
+		public float baseRevs = 4.5f;
+		public float curve = 4.5f;
 		public float lfoHz = 0.8f;
 		public float depthMax = 0.7f;
 		public int wave = 0;
@@ -184,8 +184,7 @@ public final class FolderIcon {
 				if (mod < 0f) {
 					mod = 0f;
 				}
-				float step = (float) (Math.PI * 2d / count);
-				target = style.baseSteps * step * fd * mod;
+				target = style.baseRevs * (float) (Math.PI * 2d) * fd * mod;
 			}
 			if (style.easeOut) {
 				float tau = this.engaged ? 0.06f : 0.38f;
@@ -293,13 +292,22 @@ public final class FolderIcon {
 				if (visible > count) {
 					visible = count;
 				}
-				if (look.trail && Math.abs(omega) > 0.4f) {
-					float ghost = Math.min(0.35f, Math.abs(omega) * 0.08f);
+				float revs = Math.abs(omega) / (float) (Math.PI * 2d);
+				float trailAmt = (revs - 1.25f) / 3.5f;
+				if (trailAmt < 0f) {
+					trailAmt = 0f;
+				} else if (trailAmt > 1f) {
+					trailAmt = 1f;
+				}
+				if (look.trail && trailAmt > 0.02f) {
+					float lag = Math.min(0.4f, Math.abs(omega) * 0.01f);
+					float sign = omega < 0f ? -1f : 1f;
 					drawRing(canvas, cx, cy, windowR, visible,
-							angle - omega * 0.07f,
-							Math.round(alpha * 0.28f), false);
+							angle - sign * lag,
+							Math.round(alpha * 0.34f * trailAmt), false);
 					drawRing(canvas, cx, cy, windowR, visible,
-							angle - ghost, Math.round(alpha * 0.16f), false);
+							angle - sign * lag * 0.45f,
+							Math.round(alpha * 0.18f * trailAmt), false);
 				}
 				drawRing(canvas, cx, cy, windowR, visible, angle, alpha,
 						look.fisheye);

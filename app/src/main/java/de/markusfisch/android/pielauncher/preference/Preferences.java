@@ -640,15 +640,15 @@ public class Preferences {
 		put(FOLDER_BASE_SPEED, folderBaseSpeed).apply();
 	}
 
-	// Icon steps per second at the rim, before the pulse.
-	public float folderBaseSteps() {
+	// Full revolutions per second at the rim, before the pulse.
+	public float folderBaseRevs() {
 		switch (folderBaseSpeed) {
 			case FOLDER_LEVEL_LOW:
-				return 0.6f;
+				return 1.5f;
 			case FOLDER_LEVEL_HIGH:
-				return 2.2f;
+				return 10f;
 			default:
-				return 1.15f;
+				return 4.5f;
 		}
 	}
 
@@ -665,11 +665,11 @@ public class Preferences {
 	public float folderCurveK() {
 		switch (folderCurve) {
 			case FOLDER_LEVEL_LOW:
-				return 0.8f;
+				return 2.2f;
 			case FOLDER_LEVEL_HIGH:
-				return 3.2f;
+				return 7f;
 			default:
-				return 1.8f;
+				return 4.5f;
 		}
 	}
 
