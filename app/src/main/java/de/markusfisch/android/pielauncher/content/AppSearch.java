@@ -84,7 +84,9 @@ public class AppSearch {
 			String query,
 			Preferences prefs,
 			int appSorting) {
-		if (repo.isIndexing()) {
+		// Indexing continues after cached icons are on screen. Blank the
+		// drawer only while there is still nothing to search.
+		if (repo.isVisiblyLoading()) {
 			return null;
 		}
 

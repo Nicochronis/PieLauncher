@@ -10,6 +10,7 @@ import android.content.pm.LauncherApps;
 import android.os.Build;
 import android.os.StrictMode;
 import android.os.UserHandle;
+import android.os.UserManager;
 
 import de.markusfisch.android.pielauncher.BuildConfig;
 import de.markusfisch.android.pielauncher.content.Apps;
@@ -66,6 +67,16 @@ public class PieLauncherApp extends Application {
 					.penaltyLog()
 					.build());
 		}
+		// Decode the cached pie before the activity's full index. The
+		// database is credential-encrypted, so skip this when the user has
+		// not unlocked yet (direct boot). The activity index restores the
+		// cache after unlock. Prefs are touched here, on the main thread,
+		// so the worker does not race the first Preferences init.
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+				isUserUnlockedApi24(this)) {
+			getPrefs(this);
+			apps.warmFromCacheAsync(this);
+		}
 		registerConfigurationChangedReceiver();
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
 			registerLauncherAppsCallback();
@@ -75,6 +86,14 @@ public class PieLauncherApp extends Application {
 		}
 		// Note it's not required to unregister receivers because they
 		// need to be there as long as this application is running.
+	}
+
+	@SuppressLint("UseRequiresApi")
+	@TargetApi(Build.VERSION_CODES.N)
+	private static boolean isUserUnlockedApi24(Context context) {
+		UserManager userManager = (UserManager) context.getSystemService(
+				USER_SERVICE);
+		return userManager == null || userManager.isUserUnlocked();
 	}
 
 	private void registerPackageEventReceiver() {
