@@ -65,5 +65,8 @@
 			android:name=".activity.FolderEditorActivity"
 			android:exported="false"
 			android:windowSoftInputMode="adjustResize"/>
+		<activity
+			android:name=".activity.FolderAnimationActivity"
+			android:exported="false"/>
 	</application>
 </manifest>

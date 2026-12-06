@@ -158,6 +158,8 @@
 	<string name="folder_default_name">Ordner</string>
 	<string name="cannot_hide_folder">Ordner können nicht versteckt werden. Entferne sie aus dem Menü oder lösche sie in den Einstellungen.</string>
 	<string name="category_folder_animation">Ordner-Animation</string>
+	<string name="folder_animation"><big><font color="#ffffff">Ordner-Animation</font></big>\nGeschwindigkeit, Puls und Aussehen der Blase</string>
+	<string name="folder_unit_revs">U/s</string>
 	<string name="folder_base_speed">Grundgeschwindigkeit</string>
 	<string name="folder_base_speed_slow">Langsam</string>
 	<string name="folder_base_speed_medium">Mittel (Standard)</string>

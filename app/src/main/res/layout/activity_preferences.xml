@@ -40,64 +40,13 @@
 					style="@style/CategoryHeader"
 					android:text="@string/folders_title" />
 				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/Preference"
+					style="@style/PreferenceWithSeparator"
 					android:id="@+id/folders"
 					android:text="@string/folders" />
-				<TextView
-					style="@style/CategoryHeader"
-					android:text="@string/category_folder_animation" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_base_speed"
-					android:text="@string/folder_base_speed" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_curve"
-					android:text="@string/folder_curve" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_lfo_rate"
-					android:text="@string/folder_lfo_rate" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_lfo_depth"
-					android:text="@string/folder_lfo_depth" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_lfo_wave"
-					android:text="@string/folder_lfo_wave" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_bubble_scale"
-					android:text="@string/folder_bubble_scale" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_max_visible"
-					android:text="@string/folder_max_visible" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_fisheye"
-					android:text="@string/folder_fisheye" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_glow"
-					android:text="@string/folder_glow" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_trail"
-					android:text="@string/folder_trail" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_frosted"
-					android:text="@string/folder_frosted" />
-				<de.markusfisch.android.pielauncher.widget.PreferenceView
-					style="@style/PreferenceWithSeparator"
-					android:id="@+id/folder_haptic_tick"
-					android:text="@string/folder_haptic_tick" />
 				<de.markusfisch.android.pielauncher.widget.PreferenceView
 					style="@style/Preference"
-					android:id="@+id/folder_ease_out"
-					android:text="@string/folder_ease_out" />
+					android:id="@+id/folder_animation"
+					android:text="@string/folder_animation" />
 				<TextView
 					style="@style/CategoryHeader"
 					android:text="@string/category_home" />

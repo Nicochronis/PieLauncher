@@ -158,6 +158,8 @@
 	<string name="folder_default_name">Folder</string>
 	<string name="cannot_hide_folder">Folders cannot be hidden. Remove them from the pie menu or delete them in settings.</string>
 	<string name="category_folder_animation">Folder animation</string>
+	<string name="folder_animation"><big><font color="#ffffff">Folder animation</font></big>\nSpeed, pulse and how the bubble looks</string>
+	<string name="folder_unit_revs">rev/s</string>
 	<string name="folder_base_speed">Base speed</string>
 	<string name="folder_base_speed_slow">Slow</string>
 	<string name="folder_base_speed_medium">Medium (Default)</string>

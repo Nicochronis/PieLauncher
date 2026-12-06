@@ -58,9 +58,6 @@ public class Preferences {
 	public static final int EXCLUDE_PIE_NONE = 0;
 	public static final int EXCLUDE_PIE_PRIMARY = 1;
 	public static final int EXCLUDE_PIE_ALL = 2;
-	public static final int FOLDER_LEVEL_LOW = 0;
-	public static final int FOLDER_LEVEL_MEDIUM = 1;
-	public static final int FOLDER_LEVEL_HIGH = 2;
 	public static final int FOLDER_WAVE_SINE = 0;
 	public static final int FOLDER_WAVE_TRIANGLE = 1;
 	public static final int FOLDER_WAVE_SMOOTH = 2;
@@ -101,12 +98,12 @@ public class Preferences {
 	private static final String SPLIT_PIE_MENU = "split_pie_menu";
 	private static final String ADDITIONAL_TOUCH_MENU = "additional_touch_menu";
 	private static final String CIRCLE_SWAPS_MENUS = "circle_swaps";
-	private static final String FOLDER_BASE_SPEED = "folder_base_speed";
-	private static final String FOLDER_CURVE = "folder_curve";
-	private static final String FOLDER_LFO_RATE = "folder_lfo_rate";
-	private static final String FOLDER_LFO_DEPTH = "folder_lfo_depth";
+	private static final String FOLDER_BASE_REVS = "folder_base_revs";
+	private static final String FOLDER_CURVE_K = "folder_curve_k";
+	private static final String FOLDER_LFO_HZ = "folder_lfo_hz";
+	private static final String FOLDER_LFO_DEPTH_MAX = "folder_lfo_depth_max";
 	private static final String FOLDER_LFO_WAVE = "folder_lfo_wave";
-	private static final String FOLDER_BUBBLE_SCALE = "folder_bubble_scale";
+	private static final String FOLDER_BUBBLE_SCALE_MAX = "folder_bubble_scale_max";
 	private static final String FOLDER_MAX_VISIBLE = "folder_max_visible";
 	private static final String FOLDER_FISHEYE = "folder_fisheye";
 	private static final String FOLDER_GLOW = "folder_glow";
@@ -152,12 +149,12 @@ public class Preferences {
 	private int splitPieMenu = ALTERNATE_MENU_NONE;
 	private int additionalTouchMenu = ALTERNATE_MENU_NONE;
 	private int circleSwapsMenus = ALTERNATE_MENU_NONE;
-	private int folderBaseSpeed = FOLDER_LEVEL_MEDIUM;
-	private int folderCurve = FOLDER_LEVEL_MEDIUM;
-	private int folderLfoRate = FOLDER_LEVEL_MEDIUM;
-	private int folderLfoDepth = FOLDER_LEVEL_MEDIUM;
+	private float folderBaseRevs = 4.5f;
+	private float folderCurveK = 4.5f;
+	private float folderLfoHz = 0.8f;
+	private float folderLfoDepthMax = 0.7f;
 	private int folderLfoWave = FOLDER_WAVE_SINE;
-	private int folderBubbleScale = FOLDER_LEVEL_MEDIUM;
+	private float folderBubbleScaleMax = 1.85f;
 	private int folderMaxVisible = 5;
 	private boolean folderFisheye = true;
 	private boolean folderGlow = true;
@@ -233,15 +230,20 @@ public class Preferences {
 				additionalTouchMenu);
 		circleSwapsMenus = preferences.getInt(CIRCLE_SWAPS_MENUS,
 				circleSwapsMenus);
-		folderBaseSpeed = preferences.getInt(FOLDER_BASE_SPEED, folderBaseSpeed);
-		folderCurve = preferences.getInt(FOLDER_CURVE, folderCurve);
-		folderLfoRate = preferences.getInt(FOLDER_LFO_RATE, folderLfoRate);
-		folderLfoDepth = preferences.getInt(FOLDER_LFO_DEPTH, folderLfoDepth);
-		folderLfoWave = preferences.getInt(FOLDER_LFO_WAVE, folderLfoWave);
-		folderBubbleScale = preferences.getInt(FOLDER_BUBBLE_SCALE,
-				folderBubbleScale);
-		folderMaxVisible = preferences.getInt(FOLDER_MAX_VISIBLE,
-				folderMaxVisible);
+		folderBaseRevs = clamp(preferences.getFloat(FOLDER_BASE_REVS,
+				folderBaseRevs), 0.5f, 10f);
+		folderCurveK = clamp(preferences.getFloat(FOLDER_CURVE_K, folderCurveK),
+				0.5f, 8f);
+		folderLfoHz = clamp(preferences.getFloat(FOLDER_LFO_HZ, folderLfoHz),
+				0.1f, 3f);
+		folderLfoDepthMax = clamp(preferences.getFloat(FOLDER_LFO_DEPTH_MAX,
+				folderLfoDepthMax), 0f, 1f);
+		folderLfoWave = clampInt(preferences.getInt(FOLDER_LFO_WAVE,
+				folderLfoWave), FOLDER_WAVE_SINE, FOLDER_WAVE_SMOOTH);
+		folderBubbleScaleMax = clamp(preferences.getFloat(FOLDER_BUBBLE_SCALE_MAX,
+				folderBubbleScaleMax), 1f, 2.8f);
+		folderMaxVisible = clampInt(preferences.getInt(FOLDER_MAX_VISIBLE,
+				folderMaxVisible), 3, 5);
 		folderFisheye = preferences.getBoolean(FOLDER_FISHEYE, folderFisheye);
 		folderGlow = preferences.getBoolean(FOLDER_GLOW, folderGlow);
 		folderTrail = preferences.getBoolean(FOLDER_TRAIL, folderTrail);
@@ -631,86 +633,42 @@ public class Preferences {
 				"android.hardware.ereader.display");
 	}
 
-	public int folderBaseSpeed() {
-		return folderBaseSpeed;
-	}
-
-	public void setFolderBaseSpeed(int folderBaseSpeed) {
-		this.folderBaseSpeed = folderBaseSpeed;
-		put(FOLDER_BASE_SPEED, folderBaseSpeed).apply();
-	}
-
 	// Full revolutions per second at the rim, before the pulse.
 	public float folderBaseRevs() {
-		switch (folderBaseSpeed) {
-			case FOLDER_LEVEL_LOW:
-				return 1.5f;
-			case FOLDER_LEVEL_HIGH:
-				return 10f;
-			default:
-				return 4.5f;
-		}
+		return folderBaseRevs;
 	}
 
-	public int folderCurve() {
-		return folderCurve;
-	}
-
-	public void setFolderCurve(int folderCurve) {
-		this.folderCurve = folderCurve;
-		put(FOLDER_CURVE, folderCurve).apply();
+	public void setFolderBaseRevs(float folderBaseRevs) {
+		this.folderBaseRevs = clamp(folderBaseRevs, 0.5f, 10f);
+		put(FOLDER_BASE_REVS, this.folderBaseRevs).apply();
 	}
 
 	// Exponent k in f(d) = exp(k * d) / exp(k).
 	public float folderCurveK() {
-		switch (folderCurve) {
-			case FOLDER_LEVEL_LOW:
-				return 2.2f;
-			case FOLDER_LEVEL_HIGH:
-				return 7f;
-			default:
-				return 4.5f;
-		}
+		return folderCurveK;
 	}
 
-	public int folderLfoRate() {
-		return folderLfoRate;
-	}
-
-	public void setFolderLfoRate(int folderLfoRate) {
-		this.folderLfoRate = folderLfoRate;
-		put(FOLDER_LFO_RATE, folderLfoRate).apply();
+	public void setFolderCurveK(float folderCurveK) {
+		this.folderCurveK = clamp(folderCurveK, 0.5f, 8f);
+		put(FOLDER_CURVE_K, this.folderCurveK).apply();
 	}
 
 	public float folderLfoHz() {
-		switch (folderLfoRate) {
-			case FOLDER_LEVEL_LOW:
-				return 0.35f;
-			case FOLDER_LEVEL_HIGH:
-				return 1.6f;
-			default:
-				return 0.8f;
-		}
+		return folderLfoHz;
 	}
 
-	public int folderLfoDepth() {
-		return folderLfoDepth;
-	}
-
-	public void setFolderLfoDepth(int folderLfoDepth) {
-		this.folderLfoDepth = folderLfoDepth;
-		put(FOLDER_LFO_DEPTH, folderLfoDepth).apply();
+	public void setFolderLfoHz(float folderLfoHz) {
+		this.folderLfoHz = clamp(folderLfoHz, 0.1f, 3f);
+		put(FOLDER_LFO_HZ, this.folderLfoHz).apply();
 	}
 
 	public float folderLfoDepthMax() {
-		switch (folderLfoDepth) {
-			case FOLDER_LEVEL_LOW:
-				return 0.35f;
-			case FOLDER_LEVEL_HIGH:
-				return 0.95f;
-			default:
-				return 0.7f;
-		}
+		return folderLfoDepthMax;
+	}
+
+	public void setFolderLfoDepthMax(float folderLfoDepthMax) {
+		this.folderLfoDepthMax = clamp(folderLfoDepthMax, 0f, 1f);
+		put(FOLDER_LFO_DEPTH_MAX, this.folderLfoDepthMax).apply();
 	}
 
 	public int folderLfoWave() {
@@ -718,28 +676,18 @@ public class Preferences {
 	}
 
 	public void setFolderLfoWave(int folderLfoWave) {
-		this.folderLfoWave = folderLfoWave;
-		put(FOLDER_LFO_WAVE, folderLfoWave).apply();
-	}
-
-	public int folderBubbleScale() {
-		return folderBubbleScale;
-	}
-
-	public void setFolderBubbleScale(int folderBubbleScale) {
-		this.folderBubbleScale = folderBubbleScale;
-		put(FOLDER_BUBBLE_SCALE, folderBubbleScale).apply();
+		this.folderLfoWave = clampInt(folderLfoWave, FOLDER_WAVE_SINE,
+				FOLDER_WAVE_SMOOTH);
+		put(FOLDER_LFO_WAVE, this.folderLfoWave).apply();
 	}
 
 	public float folderBubbleScaleMax() {
-		switch (folderBubbleScale) {
-			case FOLDER_LEVEL_LOW:
-				return 1.45f;
-			case FOLDER_LEVEL_HIGH:
-				return 2.4f;
-			default:
-				return 1.85f;
-		}
+		return folderBubbleScaleMax;
+	}
+
+	public void setFolderBubbleScaleMax(float folderBubbleScaleMax) {
+		this.folderBubbleScaleMax = clamp(folderBubbleScaleMax, 1f, 2.8f);
+		put(FOLDER_BUBBLE_SCALE_MAX, this.folderBubbleScaleMax).apply();
 	}
 
 	public int folderMaxVisible() {
@@ -747,8 +695,8 @@ public class Preferences {
 	}
 
 	public void setFolderMaxVisible(int folderMaxVisible) {
-		this.folderMaxVisible = folderMaxVisible;
-		put(FOLDER_MAX_VISIBLE, folderMaxVisible).apply();
+		this.folderMaxVisible = clampInt(folderMaxVisible, 3, 5);
+		put(FOLDER_MAX_VISIBLE, this.folderMaxVisible).apply();
 	}
 
 	public boolean folderFisheye() {
@@ -803,6 +751,14 @@ public class Preferences {
 	public void setFolderEaseOut(boolean folderEaseOut) {
 		this.folderEaseOut = folderEaseOut;
 		put(FOLDER_EASE_OUT, folderEaseOut).apply();
+	}
+
+	private static float clamp(float value, float min, float max) {
+		return Math.max(min, Math.min(max, value));
+	}
+
+	private static int clampInt(int value, int min, int max) {
+		return Math.max(min, Math.min(max, value));
 	}
 
 	private SharedPreferences.Editor put(String key, boolean value) {
