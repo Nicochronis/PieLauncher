@@ -2,6 +2,7 @@
 
 ## Unreleased
 * Add folders of apps that open as their own pie
+* Search the app list while editing a folder
 
 ## 1.29.0
 * Add an option to show app shortcuts in search

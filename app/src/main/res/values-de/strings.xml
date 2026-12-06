@@ -150,6 +150,8 @@
 	<string name="rename_folder">Umbenennen</string>
 	<string name="folder_name">Name</string>
 	<string name="folder_apps">Apps im Ordner</string>
+	<string name="folder_app_search">Apps suchen</string>
+	<string name="no_matching_apps">Keine passenden Apps</string>
 	<string name="delete_folder">Ordner löschen</string>
 	<string name="delete_folder_confirm">Diesen Ordner löschen?</string>
 	<string name="folder_unavailable">Dieser Ordner ist leer oder nicht mehr vorhanden</string>

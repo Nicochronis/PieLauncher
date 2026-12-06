@@ -18,6 +18,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -43,11 +44,15 @@ public class FolderEditorActivity extends Activity {
 	private static final String STATE_DIRTY = "dirty";
 	private static final String STATE_DISCARD = "discard";
 	private static final String STATE_LOADED = "loaded";
+	private static final String STATE_QUERY = "query";
 
 	private final Handler handler = new Handler(Looper.getMainLooper());
+	private final ArrayList<FolderAppsAdapter.Row> allRows = new ArrayList<>();
 	private final ArrayList<FolderAppsAdapter.Row> rows = new ArrayList<>();
+	private final LinkedHashSet<String> checked = new LinkedHashSet<>();
 
 	private EditText nameView;
+	private EditText searchView;
 	private ListView listView;
 	private TextView toolbar;
 	private AlertDialog confirmDialog;
@@ -81,7 +86,9 @@ public class FolderEditorActivity extends Activity {
 		toolbar = findViewById(R.id.toolbar);
 		toolbar.setOnClickListener(v -> finish());
 		nameView = findViewById(R.id.name);
+		searchView = findViewById(R.id.app_search);
 		listView = findViewById(R.id.apps);
+		listView.setEmptyView(findViewById(R.id.no_matching_apps));
 		findViewById(R.id.delete_folder).setOnClickListener(v -> confirmDelete());
 
 		Intent intent = getIntent();
@@ -108,7 +115,35 @@ public class FolderEditorActivity extends Activity {
 				}
 			}
 		});
+		searchView.addTextChangedListener(new TextWatcher() {
+			@Override
+			public void beforeTextChanged(CharSequence s, int start,
+					int count, int after) {
+			}
+
+			@Override
+			public void onTextChanged(CharSequence s, int start,
+					int before, int count) {
+			}
+
+			@Override
+			public void afterTextChanged(Editable s) {
+				if (!binding) {
+					applyFilter(true);
+				}
+			}
+		});
 		listView.setOnItemClickListener((parent, view, position, id) -> {
+			if (position < 0 || position >= rows.size()) {
+				return;
+			}
+			// Choice mode updates the check before this runs.
+			String key = rows.get(position).key;
+			if (listView.isItemChecked(position)) {
+				checked.add(key);
+			} else {
+				checked.remove(key);
+			}
 			dirty = true;
 			discardIfUnchanged = false;
 		});
@@ -127,9 +162,14 @@ public class FolderEditorActivity extends Activity {
 			if (originalKeys == null) {
 				originalKeys = new ArrayList<>();
 			}
-			ArrayList<String> checked = state.getStringArrayList(STATE_CHECKED);
+			ArrayList<String> checkedKeys = state.getStringArrayList(STATE_CHECKED);
+			binding = true;
+			searchView.setText(state.getString(STATE_QUERY, ""));
+			binding = false;
 			bind(state.getString(STATE_NAME, ""),
-					checked == null ? new HashSet<String>() : new HashSet<>(checked));
+					checkedKeys == null
+							? new HashSet<String>()
+							: new HashSet<>(checkedKeys));
 			loaded = state.getBoolean(STATE_LOADED, true);
 			if (!loaded) {
 				loadFolder();
@@ -150,7 +190,9 @@ public class FolderEditorActivity extends Activity {
 		outState.putBoolean(STATE_LOADED, loaded);
 		outState.putString(STATE_NAME, nameView.getText().toString());
 		outState.putStringArrayList(STATE_ORIGINAL, new ArrayList<>(originalKeys));
-		outState.putStringArrayList(STATE_CHECKED, new ArrayList<>(checkedKeys()));
+		captureChecks();
+		outState.putString(STATE_QUERY, searchView.getText().toString());
+		outState.putStringArrayList(STATE_CHECKED, new ArrayList<>(checked));
 	}
 
 	@Override
@@ -204,14 +246,14 @@ public class FolderEditorActivity extends Activity {
 		});
 	}
 
-	private void bind(String name, Set<String> checked) {
+	private void bind(String name, Set<String> selected) {
 		binding = true;
 		nameView.setText(name);
 		binding = false;
 		toolbar.setText(discardIfUnchanged && !dirty
 				? R.string.new_folder
 				: R.string.edit_folder);
-		rows.clear();
+		allRows.clear();
 		for (Apps.AppIcon icon : PieLauncherApp.apps.apps.values()) {
 			if (icon == null || icon.componentName == null ||
 					Apps.isFolder(icon) || Apps.isShortcut(icon) ||
@@ -220,30 +262,53 @@ public class FolderEditorActivity extends Activity {
 			}
 			String key = LauncherItemKey.flattenToString(
 					this, icon.componentName, icon.userHandle);
-			rows.add(new FolderAppsAdapter.Row(key, icon.label, icon.bitmap));
+			allRows.add(new FolderAppsAdapter.Row(key, icon.label, icon.bitmap));
 		}
 		Locale locale = Locale.getDefault();
-		Collections.sort(rows, (left, right) -> {
+		Collections.sort(allRows, (left, right) -> {
 			String l = left.label == null ? "" : left.label;
 			String r = right.label == null ? "" : right.label;
 			return l.toLowerCase(locale).compareTo(r.toLowerCase(locale));
 		});
-		listView.setAdapter(new FolderAppsAdapter(this, rows));
-		for (int i = 0; i < rows.size(); ++i) {
-			if (checked.contains(rows.get(i).key)) {
-				listView.setItemChecked(i, true);
+		checked.clear();
+		if (selected != null) {
+			checked.addAll(selected);
+		}
+		applyFilter(false);
+	}
+
+	// Copies the visible checks into the key set, then shows the rows whose
+	// names contain the query. Hidden rows keep whatever was captured.
+	private void applyFilter(boolean capture) {
+		if (capture) {
+			captureChecks();
+		}
+		Locale locale = Locale.getDefault();
+		String query = searchView.getText().toString().trim()
+				.toLowerCase(locale);
+		rows.clear();
+		for (FolderAppsAdapter.Row row : allRows) {
+			String label = row.label == null ? "" : row.label;
+			if (query.length() == 0 ||
+					label.toLowerCase(locale).contains(query)) {
+				rows.add(row);
 			}
+		}
+		listView.setAdapter(new FolderAppsAdapter(this, new ArrayList<>(rows)));
+		for (int i = 0; i < rows.size(); ++i) {
+			listView.setItemChecked(i, checked.contains(rows.get(i).key));
 		}
 	}
 
-	private List<String> checkedKeys() {
-		ArrayList<String> checked = new ArrayList<>();
+	private void captureChecks() {
 		for (int i = 0; i < rows.size(); ++i) {
+			String key = rows.get(i).key;
 			if (listView.isItemChecked(i)) {
-				checked.add(rows.get(i).key);
+				checked.add(key);
+			} else {
+				checked.remove(key);
 			}
 		}
-		return checked;
 	}
 
 	private void save() {
@@ -253,12 +318,17 @@ public class FolderEditorActivity extends Activity {
 		String name = Folder.normalizeName(
 				nameView.getText().toString(),
 				getString(R.string.folder_default_name));
+		captureChecks();
 		ArrayList<String> displayed = new ArrayList<>();
-		for (FolderAppsAdapter.Row row : rows) {
+		ArrayList<String> selected = new ArrayList<>();
+		for (FolderAppsAdapter.Row row : allRows) {
 			displayed.add(row.key);
+			if (checked.contains(row.key)) {
+				selected.add(row.key);
+			}
 		}
 		List<String> merged = Folder.mergeKeys(
-				originalKeys, displayed, checkedKeys());
+				originalKeys, displayed, selected);
 		originalKeys = new ArrayList<>(merged);
 		dirty = false;
 		long id = folderId;

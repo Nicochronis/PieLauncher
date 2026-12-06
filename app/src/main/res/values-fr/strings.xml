@@ -150,6 +150,8 @@
 	<string name="rename_folder">Rename</string>
 	<string name="folder_name">Name</string>
 	<string name="folder_apps">Apps</string>
+	<string name="folder_app_search">Search apps</string>
+	<string name="no_matching_apps">No matching apps</string>
 	<string name="delete_folder">Delete folder</string>
 	<string name="delete_folder_confirm">Delete this folder?</string>
 	<string name="folder_unavailable">This folder is empty or no longer available</string>
