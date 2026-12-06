@@ -75,6 +75,10 @@ public class PickIconActivity extends Activity {
 			Toaster.toast(context, R.string.cannot_hide_shortcut);
 			return;
 		}
+		if (Apps.FOLDER_PACKAGE.equals(componentName.getPackageName())) {
+			Toaster.toast(context, R.string.cannot_hide_folder);
+			return;
+		}
 		Dialog.newDialog(context)
 				.setTitle(R.string.hide_app)
 				.setMessage(R.string.want_to_hide_app)

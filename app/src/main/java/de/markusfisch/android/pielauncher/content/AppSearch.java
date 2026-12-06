@@ -123,6 +123,9 @@ public class AppSearch {
 
 		if (query.isEmpty()) {
 			for (AppIcon appIcon : repo.apps.values()) {
+				if (Apps.isFolder(appIcon)) {
+					continue;
+				}
 				if (inProfile(appIcon.userHandle, privateUser, privateOnly)) {
 					list.add(appIcon);
 				}
@@ -139,6 +142,9 @@ public class AppSearch {
 			int item = prefs.getSearchParameter();
 			for (Map.Entry<LauncherItemKey, AppIcon> entry : repo.apps.entrySet()) {
 				AppIcon appIcon = entry.getValue();
+				if (Apps.isFolder(appIcon)) {
+					continue;
+				}
 				if (!inProfile(appIcon.userHandle, privateUser, privateOnly)) {
 					continue;
 				}

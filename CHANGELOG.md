@@ -1,5 +1,8 @@
 # Change Log
 
+## Unreleased
+* Add folders of apps that open as their own pie
+
 ## 1.29.0
 * Add an option to show app shortcuts in search
 * Add an option to learn from search selections

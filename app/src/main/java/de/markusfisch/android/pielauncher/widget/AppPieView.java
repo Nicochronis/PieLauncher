@@ -41,6 +41,7 @@ import java.util.HashMap;
 import java.util.List;
 
 import de.markusfisch.android.pielauncher.R;
+import de.markusfisch.android.pielauncher.activity.FolderEditorActivity;
 import de.markusfisch.android.pielauncher.activity.PickIconActivity;
 import de.markusfisch.android.pielauncher.activity.PreferencesActivity;
 import de.markusfisch.android.pielauncher.app.PieLauncherApp;
@@ -223,6 +224,12 @@ public class AppPieView extends View {
 	private String appListQuery;
 	private Apps.AppIcon appShortcutsOwner;
 	private List<Apps.AppIcon> appShortcuts;
+	// Set when a folder slice is released. The next touch opens that
+	// folder's pie; opening the drawer, a profile change or leaving home
+	// clears it so the main pie comes back.
+	private long pendingFolderId = -1L;
+	private boolean folderPieActive;
+	private boolean restoreMainAfterFolder;
 
 	public AppPieView(Context context, AttributeSet attr) {
 		super(context, attr);
@@ -352,6 +359,10 @@ public class AppPieView extends View {
 		if (mode == MODE_LIST) {
 			return;
 		}
+		// Opening the drawer cancels a folder that was waiting for the
+		// next touch. Hiding the drawer (after tapping a folder) does not
+		// call this, so that tap can still arm the folder pie.
+		clearPendingFolder();
 		mode = MODE_LIST;
 		pieMenu.addScrollShift(lastScrollY);
 		scrollList(lastScrollY, false);
@@ -415,6 +426,9 @@ public class AppPieView extends View {
 	}
 
 	public void onProfilesChanged() {
+		pendingFolderId = -1L;
+		folderPieActive = false;
+		restoreMainAfterFolder = false;
 		++profileGeneration;
 		if (cancelTouch != null) {
 			cancelTouch.run();
@@ -448,6 +462,17 @@ public class AppPieView extends View {
 	public void filterAppList(String query, boolean resetScroll) {
 		List<Apps.AppIcon> newAppList = AppSearch.filterAppsBy(
 				PieLauncherApp.apps, getContext(), query);
+		String trimmed = query == null ? "" : query.trim();
+		// A leading dot searches the private profile only. Folders are
+		// not part of that profile.
+		if (newAppList != null && !trimmed.startsWith(".")) {
+			List<Apps.AppIcon> folderIcons =
+					PieLauncherApp.apps.folderIconsForQuery(getContext(), query);
+			if (!folderIcons.isEmpty()) {
+				folderIcons.addAll(newAppList);
+				newAppList = folderIcons;
+			}
+		}
 		appList = newAppList;
 		appListIsFiltered = !TextUtils.isEmpty(query);
 		appListQuery = query;
@@ -466,8 +491,30 @@ public class AppPieView extends View {
 		if (selectedApp < 0 || isEmpty()) {
 			return;
 		}
-		launchApp(getContext(), appList.get(
-				clamp(selectedApp, 0, getIconCount() - 1)));
+		Apps.AppIcon icon = appList.get(
+				clamp(selectedApp, 0, getIconCount() - 1));
+		if (armFolder(icon)) {
+			if (pendingFolderId > 0L && listListener != null) {
+				listListener.onHideList();
+			}
+			return;
+		}
+		launchApp(getContext(), icon);
+	}
+
+	public void clearPendingFolder() {
+		boolean restore = restoreMainAfterFolder || folderPieActive;
+		pendingFolderId = -1L;
+		folderPieActive = false;
+		restoreMainAfterFolder = false;
+		if (mode == MODE_EDIT) {
+			return;
+		}
+		if (restore || (pieMenu.icons != menuPrimary &&
+				pieMenu.icons != menuSecondary)) {
+			setMenu(menuPrimary);
+			invalidate();
+		}
 	}
 
 	public void endEditMode() {
@@ -728,6 +775,9 @@ public class AppPieView extends View {
 						if (mode == MODE_PIE) {
 							cancelSpin();
 							cancelExpandPanel();
+							if (folderPieActive) {
+								clearPendingFolder();
+							}
 							fadeOutMode();
 						} else if (mode == MODE_LIST) {
 							cancelLongPress();
@@ -809,6 +859,17 @@ public class AppPieView extends View {
 			}
 
 			private void openMenu(long eventTime) {
+				if (openPendingFolder(eventTime, lastActionUp)) {
+					return;
+				}
+				// A folder pie is a temporary list. Put the main pie back
+				// before the normal primary/secondary choice runs.
+				if (restoreMainAfterFolder ||
+						(pieMenu.icons != menuPrimary &&
+								pieMenu.icons != menuSecondary)) {
+					restoreMainAfterFolder = false;
+					setMenu(menuPrimary);
+				}
 				if (prefs.splitPieMenu() !=
 						Preferences.ALTERNATE_MENU_NONE) {
 					selectMenu(touch.x, touch.y);
@@ -1300,14 +1361,34 @@ public class AppPieView extends View {
 		ArrayList<String> list = new ArrayList<>();
 		list.add(context.getString(R.string.edit_pie_menu));
 		list.add(context.getString(R.string.add_to_pie_menu));
-		list.add(context.getString(R.string.show_app_info));
-		list.add(context.getString(R.string.hide_app));
-		if (PieLauncherApp.iconPack.hasPacks()) {
-			list.add(context.getString(R.string.change_icon));
+		if (Apps.isFolder(icon)) {
+			list.add(context.getString(R.string.edit_folder));
+		} else {
+			list.add(context.getString(R.string.show_app_info));
+			list.add(context.getString(R.string.hide_app));
+			if (PieLauncherApp.iconPack.hasPacks()) {
+				list.add(context.getString(R.string.change_icon));
+			}
 		}
 		OptionsDialog.show(context, R.string.edit_app,
 				list.toArray(new CharSequence[0]),
 				(view, which) -> {
+					if (Apps.isFolder(icon)) {
+						switch (which) {
+							case 0:
+								addIconInteractively(null);
+								break;
+							case 1:
+								addIconInteractively(icon);
+								postDelayed(this::releaseIcon, 100);
+								break;
+							case 2:
+								FolderEditorActivity.start(context,
+										Apps.folderId(icon), false);
+								break;
+						}
+						return;
+					}
 					switch (which) {
 						case 0:
 							addIconInteractively(null);
@@ -1426,6 +1507,13 @@ public class AppPieView extends View {
 		if (index > -1 && index < pieMenu.icons.size()) {
 			appIcon = pieMenu.icons.get(index);
 		}
+		boolean fromFolder = folderPieActive;
+		if (fromFolder) {
+			// This gesture is the folder pie. Whatever happens next, the
+			// following pie is the main one again.
+			folderPieActive = false;
+			pendingFolderId = -1L;
+		}
 		boolean pieVisible = fadePie.isVisible();
 		fadeOutMode();
 		boolean result = false;
@@ -1460,7 +1548,12 @@ public class AppPieView extends View {
 				listListener.onOpenList(false);
 			}
 		} else if (pieVisible && appIcon != null) {
-			launchApp(context, appIcon);
+			if (!fromFolder && Apps.isFolder(appIcon)) {
+				// Remember the folder. Nothing launches until the next touch.
+				armFolder(appIcon);
+			} else if (!Apps.isFolder(appIcon)) {
+				launchApp(context, appIcon);
+			}
 			result = true;
 		}
 		return result;
@@ -1471,6 +1564,12 @@ public class AppPieView extends View {
 			return launchAppShortcutAt(context, at.x, at.y);
 		}
 		Apps.AppIcon appIcon = getListIconAt(at.x, at.y);
+		if (appIcon != null && armFolder(appIcon)) {
+			if (pendingFolderId > 0L && listListener != null) {
+				listListener.onHideList();
+			}
+			return true;
+		}
 		if (appIcon == null) {
 			switch (prefs.openListWith()) {
 				case Preferences.OPEN_LIST_WITH_TAP:
@@ -1549,6 +1648,13 @@ public class AppPieView extends View {
 				}
 			} else {
 				Apps.AppIcon icon = grabbedIcon;
+				if (Apps.isFolder(icon)) {
+					rollback();
+					endEditMode();
+					FolderEditorActivity.start(context,
+							Apps.folderId(icon), false);
+					return true;
+				}
 				rollback();
 				if (neverDropped) {
 					fadeOutMode();
@@ -1571,7 +1677,13 @@ public class AppPieView extends View {
 			} else {
 				rollback();
 				fadeOutMode();
-				if (PieLauncherApp.apps.isDrawerIcon(
+				if (Apps.isFolder((Apps.AppIcon) grabbedIcon)) {
+					// The end target uninstalls apps. A folder is only taken
+					// off the pie here; deleting it is done in settings.
+					// End edit mode so the pie can open again afterwards.
+					removeIconFromPie((Apps.AppIcon) grabbedIcon, false);
+					endEditMode();
+				} else if (PieLauncherApp.apps.isDrawerIcon(
 						(Apps.AppIcon) grabbedIcon)) {
 					removeIconFromPie(grabbedIcon, true);
 				} else if (Apps.isShortcut((Apps.AppIcon) grabbedIcon)) {
@@ -1612,6 +1724,9 @@ public class AppPieView extends View {
 	}
 
 	private void launchApp(Context context, Apps.AppIcon appIcon) {
+		if (Apps.isFolder(appIcon)) {
+			return;
+		}
 		launchingIcon = appIcon;
 		if (AppLauncher.launchApp(context, appIcon)) {
 			Database database = PieLauncherApp.getDatabase(context);
@@ -1775,6 +1890,9 @@ public class AppPieView extends View {
 
 	private void changeIcon(Context context, PieMenu.Icon icon) {
 		Apps.AppIcon appIcon = (Apps.AppIcon) icon;
+		if (Apps.isFolder(appIcon)) {
+			return;
+		}
 		PickIconActivity.start(context, appIcon.componentName);
 	}
 
@@ -1845,6 +1963,57 @@ public class AppPieView extends View {
 	private void setMenu(List<Apps.AppIcon> icons) {
 		pieMenu.icons = icons;
 		applyPiePreferences();
+	}
+
+	// loadPiePreferences() only distinguishes the primary and secondary
+	// menus. A folder pie is neither, so it must take the main pie's
+	// radius, twist and icon scale explicitly.
+	private boolean openPendingFolder(long eventTime, long previousActionUp) {
+		if (pendingFolderId < 1L) {
+			return false;
+		}
+		long id = pendingFolderId;
+		pendingFolderId = -1L;
+		List<Apps.AppIcon> icons = PieLauncherApp.apps.iconsForFolder(
+				getContext(), id);
+		if (icons.isEmpty()) {
+			folderPieActive = false;
+			Toaster.toast(getContext(), R.string.folder_unavailable);
+			return false;
+		}
+		pieMenu.icons = new ArrayList<>(icons);
+		radius = clampRadius(prefs.getRadius(true, maxRadius));
+		twist = prefs.getTwist(true);
+		iconScale = prefs.getIconScale(true);
+		if (eventTime - previousActionUp > 200L) {
+			setCenter(touch.x, touch.y);
+		} else {
+			pieMenu.setRadiusTwistIconScale(radius, twist, iconScale);
+			lastSelectedIcon = -1;
+			launchingIcon = null;
+		}
+		folderPieActive = true;
+		restoreMainAfterFolder = true;
+		fadePie.fadeIn(eventTime);
+		performHapticFeedbackIfAllowed(HAPTIC_FEEDBACK_DOWN);
+		return true;
+	}
+
+	private boolean armFolder(Apps.AppIcon icon) {
+		if (!Apps.isFolder(icon)) {
+			return false;
+		}
+		long id = Apps.folderId(icon);
+		if (id < 1L ||
+				PieLauncherApp.apps.iconsForFolder(getContext(), id).isEmpty()) {
+			pendingFolderId = -1L;
+			Toaster.toast(getContext(), R.string.folder_unavailable);
+			return true;
+		}
+		pendingFolderId = id;
+		folderPieActive = false;
+		launchingIcon = null;
+		return true;
 	}
 
 	private boolean isPrimaryMenu() {
@@ -2484,6 +2653,11 @@ public class AppPieView extends View {
 		Context context = getContext();
 		if (context != null) {
 			PieLauncherApp.apps.store(context);
+		}
+		// A folder pie must not write its geometry into the secondary menu.
+		if (pieMenu.icons != menuPrimary &&
+				pieMenu.icons != menuSecondary) {
+			return;
 		}
 		boolean primary = isPrimaryMenu();
 		prefs.setRadius(primary, radius);

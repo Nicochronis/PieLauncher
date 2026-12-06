@@ -142,4 +142,17 @@
 	<string name="activity_not_enabled">活动未启用</string>
 	<string name="added_to_home_screen">已添加 %1$s</string>
 	<string name="removed_from_home_screen">已移除 %1$s</string>
+	<string name="folders"><big><font color="#ffffff">Folders</font></big>\nCreate folders of apps and add them to the pie menu</string>
+	<string name="folders_title">Folders</string>
+	<string name="new_folder">New folder</string>
+	<string name="no_folders">No folders</string>
+	<string name="edit_folder">Edit folder</string>
+	<string name="rename_folder">Rename</string>
+	<string name="folder_name">Name</string>
+	<string name="folder_apps">Apps</string>
+	<string name="delete_folder">Delete folder</string>
+	<string name="delete_folder_confirm">Delete this folder?</string>
+	<string name="folder_unavailable">This folder is empty or no longer available</string>
+	<string name="folder_default_name">Folder</string>
+	<string name="cannot_hide_folder">Folders cannot be hidden. Remove them from the pie menu or delete them in settings.</string>
 </resources>
