@@ -6,28 +6,27 @@ import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RadialGradient;
 import android.graphics.Rect;
+import android.graphics.Shader;
 import android.os.Build;
-import android.os.SystemClock;
 
 import java.util.List;
 
-// A circular window onto a ring of the folder's app icons. The bitmap is
-// the ring at rest. While the pie highlights the folder, the same cached
-// icons are drawn live so the ring can turn without allocating.
+// A circular window onto a ring of the folder's app icons.
+// The still bitmap is the ring at rest. On the pie the same cached icons
+// are drawn live so the ring can turn and the window can grow.
 public final class FolderIcon {
 	private static final int SIZE = 192;
-	private static final int SCALED = 128;
-	private static final int COLOR_DISC = 0xff10245a;
-	private static final int COLOR_RIM = 0xff9eb6ff;
-	private static final long STEP_MILLIS = 420L;
+	private static final int SCALED = 96;
+	private static final int COLOR_DISC = 0xee16284a;
+	private static final int COLOR_SOLID = 0xff10245a;
+	private static final int COLOR_RIM = 0xffc5d4ff;
 	private static final float BEZIER = 0.55228475f;
 
 	private static final Path UNIT_CIRCLE = new Path();
-	private static final Rect SNAPSHOT = new Rect(0, 0, SIZE, SIZE);
 
 	static {
-		// Unit circle at the origin. addCircle() needs API 21.
 		UNIT_CIRCLE.moveTo(0f, -1f);
 		UNIT_CIRCLE.cubicTo(BEZIER, -1f, 1f, -BEZIER, 1f, 0f);
 		UNIT_CIRCLE.cubicTo(1f, BEZIER, BEZIER, 1f, 0f, 1f);
@@ -43,16 +42,57 @@ public final class FolderIcon {
 		return new Cylinder(icons);
 	}
 
+	// Filled by the pie each frame from the current settings. One instance
+	// is reused so the draw path does not allocate.
+	public static final class Style {
+		public float baseSteps = 1.15f;
+		public float curve = 1.8f;
+		public float lfoHz = 0.8f;
+		public float depthMax = 0.7f;
+		public int wave = 0;
+		public float bubbleScale = 1.85f;
+		public int maxVisible = 5;
+		public boolean fisheye = true;
+		public boolean glow = true;
+		public boolean trail = false;
+		public boolean frosted = true;
+		public boolean easeOut = true;
+		public boolean haptic = true;
+	}
+
 	public static final class Cylinder {
 		private final Bitmap[] icons;
 		private final int count;
 		private final Paint paint = new Paint(
 				Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+		private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+		private final RadialGradient glowShader = new RadialGradient(
+				0f, 0f, 1f, 0x88c5d4ff, 0x00c5d4ff, Shader.TileMode.CLAMP);
 		private final Path clip = new Path();
 		private final Matrix matrix = new Matrix();
 		private final Rect iconDest = new Rect();
-		private boolean active;
-		private long spinStart;
+		private final Style rest = new Style();
+
+		private float angle;
+		private float omega;
+		private float lfoTime;
+		private float noiseA;
+		private float noiseB = 0.37f;
+		private float noisePhase;
+		private long noiseState = 0x1234abcdL;
+		private int lastTop = -1;
+		private boolean tick;
+		private boolean engaged;
+		private float distance;
+		private float drawCx;
+		private float drawCy;
+		private float drawR;
+		private boolean placed;
+		private int screenW = 10000;
+		private int screenH = 10000;
+		private float edgeMargin = 8f;
+		private float labelRoom = 24f;
+		private Style style = rest;
 
 		private Cylinder(List<Bitmap> sources) {
 			int n = sources == null ? 0 : sources.size();
@@ -71,61 +111,214 @@ public final class FolderIcon {
 				System.arraycopy(scaled, 0, icons, 0, kept);
 			}
 			count = kept;
+			glowPaint.setShader(glowShader);
+			rest.bubbleScale = 1f;
+			rest.maxVisible = 3;
+			rest.glow = false;
+			rest.trail = false;
+			rest.frosted = true;
+			rest.fisheye = true;
 		}
 
 		public boolean canSpin() {
 			return count >= 3;
 		}
 
-		public boolean isActive() {
-			return active;
+		public boolean wantsFrames() {
+			return engaged || Math.abs(omega) > 0.04f;
 		}
 
-		public void setActive(boolean active) {
-			if (!canSpin() || active == this.active) {
-				return;
+		public boolean takeTick() {
+			boolean had = tick;
+			tick = false;
+			return had;
+		}
+
+		public void setScreen(int width, int height, float margin, float label) {
+			screenW = width;
+			screenH = height;
+			edgeMargin = margin;
+			labelRoom = label;
+		}
+
+		public float centerX() {
+			return drawCx;
+		}
+
+		public float centerY() {
+			return drawCy;
+		}
+
+		public float outerRadius() {
+			return drawR;
+		}
+
+		public boolean hasPlacement() {
+			return placed;
+		}
+
+		// Integrates the ring angle from this frame's dt. d is 0 at the pie
+		// center and 1 at the slice. Speed changes never move the angle by
+		// themselves; only the integrated omega does.
+		public void drive(float dt, boolean engaged, float d, Style style) {
+			if (dt < 0f) {
+				dt = 0f;
+			} else if (dt > 0.05f) {
+				dt = 0.05f;
 			}
-			this.active = active;
-			if (active) {
-				spinStart = SystemClock.uptimeMillis();
+			if (style == null) {
+				style = rest;
+			}
+			this.style = style;
+			frameDt = dt;
+			noisePhaseArmed = style.wave == 2;
+			this.engaged = engaged && count > 0;
+			distance = engaged ? clamp01(d) : 0f;
+			lfoTime += dt;
+			float lfo = waveform(style);
+			float target = 0f;
+			if (this.engaged && canSpin()) {
+				float fd = (float) Math.exp(style.curve * (distance - 1f));
+				float depth = style.depthMax * distance;
+				float mod = 1f + depth * lfo;
+				if (mod < 0f) {
+					mod = 0f;
+				}
+				float step = (float) (Math.PI * 2d / count);
+				target = style.baseSteps * step * fd * mod;
+			}
+			if (style.easeOut) {
+				float tau = this.engaged ? 0.06f : 0.38f;
+				float blend = 1f - (float) Math.exp(-dt / tau);
+				omega += (target - omega) * blend;
+			} else {
+				omega = target;
+			}
+			angle += omega * dt;
+			if (this.engaged && style.haptic && canSpin() &&
+					Math.abs(omega) > 0.25f) {
+				int top = topIndex();
+				if (lastTop >= 0 && top != lastTop) {
+					tick = true;
+				}
+				lastTop = top;
+			} else if (!this.engaged) {
+				lastTop = canSpin() ? topIndex() : -1;
 			}
 		}
 
 		public Bitmap snapshot() {
-			Bitmap bitmap = Bitmap.createBitmap(
+			android.graphics.Bitmap bitmap = Bitmap.createBitmap(
 					SIZE, SIZE, Bitmap.Config.ARGB_8888);
-			boolean was = active;
-			active = false;
-			draw(new Canvas(bitmap), SNAPSHOT, 255);
-			active = was;
+			Style saved = style;
+			float savedD = distance;
+			float savedA = angle;
+			boolean savedE = engaged;
+			style = rest;
+			distance = 0f;
+			angle = 0f;
+			engaged = false;
+			screenW = SIZE;
+			screenH = SIZE;
+			edgeMargin = 0f;
+			labelRoom = 0f;
+			draw(new Canvas(bitmap), SIZE * 0.5f, SIZE * 0.5f, SIZE, 255);
+			style = saved;
+			distance = savedD;
+			angle = savedA;
+			engaged = savedE;
 			return bitmap;
 		}
 
-		public void draw(Canvas canvas, Rect bounds, int alpha) {
-			if (alpha <= 0 || bounds.width() < 2 || bounds.height() < 2) {
+		public void draw(
+				Canvas canvas,
+				float cx,
+				float cy,
+				float baseDiameter,
+				int alpha) {
+			if (alpha <= 0 || baseDiameter < 2f) {
 				return;
 			}
-			float cx = bounds.exactCenterX();
-			float cy = bounds.exactCenterY();
-			float windowR = Math.min(bounds.width(), bounds.height()) * 0.46f;
+			Style look = style == null ? rest : style;
+			float growth = smooth(distance);
+			float scale = 1f + (look.bubbleScale - 1f) * growth;
+			float half = baseDiameter * 0.5f * scale;
+			float maxX = Math.min(cx - edgeMargin, screenW - cx - edgeMargin);
+			float maxY = Math.min(cy - edgeMargin,
+					screenH - cy - edgeMargin - labelRoom);
+			if (maxX > 4f) {
+				half = Math.min(half, maxX);
+			}
+			if (maxY > 4f) {
+				half = Math.min(half, maxY);
+			}
+			drawCx = cx;
+			drawCy = cy;
+			drawR = half;
+			placed = true;
+			float windowR = half * 0.9f;
+			float lfo = waveform(look);
+			if (look.glow && (engaged || Math.abs(omega) > 0.05f)) {
+				float pulse = 0.45f + 0.55f * (0.5f + 0.5f * lfo);
+				matrix.setScale(windowR * 1.85f, windowR * 1.85f);
+				matrix.postTranslate(cx, cy);
+				glowShader.setLocalMatrix(matrix);
+				glowPaint.setAlpha(Math.round(alpha * 0.85f * pulse));
+				canvas.drawCircle(cx, cy, windowR * 1.7f, glowPaint);
+			}
+			if (look.frosted) {
+				paint.setStyle(Paint.Style.FILL);
+				paint.setColor(0x55000000);
+				paint.setAlpha(Math.round(alpha * 0.45f));
+				canvas.drawCircle(cx, cy + windowR * 0.08f,
+						windowR * 1.06f, paint);
+			}
 			canvas.save();
 			clipToCircle(canvas, cx, cy, windowR);
 			paint.setStyle(Paint.Style.FILL);
-			paint.setColor(COLOR_DISC);
-			paint.setAlpha(alpha);
+			if (look.frosted) {
+				paint.setColor(COLOR_DISC);
+				paint.setAlpha(Math.round(alpha * 0.72f));
+			} else {
+				paint.setColor(COLOR_SOLID);
+				paint.setAlpha(alpha);
+			}
 			canvas.drawCircle(cx, cy, windowR, paint);
 			if (count >= 3) {
-				drawRing(canvas, cx, cy, windowR, alpha);
+				int maxVisible = look.maxVisible < 3 ? 3 : look.maxVisible;
+				if (maxVisible > 5) {
+					maxVisible = 5;
+				}
+				float visible = 3f + (maxVisible - 3f) * growth;
+				if (visible > count) {
+					visible = count;
+				}
+				if (look.trail && Math.abs(omega) > 0.4f) {
+					float ghost = Math.min(0.35f, Math.abs(omega) * 0.08f);
+					drawRing(canvas, cx, cy, windowR, visible,
+							angle - omega * 0.07f,
+							Math.round(alpha * 0.28f), false);
+					drawRing(canvas, cx, cy, windowR, visible,
+							angle - ghost, Math.round(alpha * 0.16f), false);
+				}
+				drawRing(canvas, cx, cy, windowR, visible, angle, alpha,
+						look.fisheye);
 			} else if (count == 2) {
 				drawCentered(canvas, cx, cy, windowR, alpha, 0.9f, true);
 			} else if (count == 1) {
-				drawCentered(canvas, cx, cy, windowR, alpha, 1.25f, false);
+				drawCentered(canvas, cx, cy, windowR, alpha, 1.2f, false);
 			}
 			canvas.restore();
 			paint.setStyle(Paint.Style.STROKE);
-			paint.setStrokeWidth(Math.max(1f, windowR * 0.08f));
-			paint.setColor(COLOR_RIM);
-			paint.setAlpha(alpha);
+			paint.setStrokeWidth(Math.max(1.5f, windowR * 0.045f));
+			int rim = COLOR_RIM;
+			if (look.glow) {
+				float pulse = 0.65f + 0.35f * lfo;
+				paint.setAlpha(Math.round(alpha * (0.55f + 0.45f * pulse)));
+			} else {
+				paint.setAlpha(alpha);
+			}
+			paint.setColor(rim);
 			canvas.drawCircle(cx, cy, windowR, paint);
 			paint.setStyle(Paint.Style.FILL);
 		}
@@ -156,16 +349,25 @@ public final class FolderIcon {
 				float cx,
 				float cy,
 				float windowR,
-				int alpha) {
-			double step = Math.PI * 2d / count;
-			double spin = 0d;
-			if (active) {
-				spin = (SystemClock.uptimeMillis() - spinStart) /
-						(double) STEP_MILLIS * step;
+				float visible,
+				float spin,
+				int alpha,
+				boolean fisheye) {
+			if (count < 1 || alpha <= 0) {
+				return;
 			}
-			float ringR = windowR / (2f * (float) Math.sin(step * 0.5d));
-			float iconSize = windowR * 0.86f;
-			float reach = windowR + iconSize * 0.5f;
+			double step = Math.PI * 2d / count;
+			float span = (visible - 1f) * (float) step;
+			if (span < (float) step) {
+				span = (float) step;
+			}
+			float maxSpan = (float) (Math.PI * 1.15d);
+			if (span > maxSpan) {
+				span = maxSpan;
+			}
+			float ringR = windowR / (2f * (float) Math.sin(span * 0.25d));
+			float iconSize = windowR * (visible > 4.2f ? 0.62f : 0.78f);
+			float reach = windowR + iconSize;
 			float reachSq = reach * reach;
 			int closest = 0;
 			float closestDist = Float.MAX_VALUE;
@@ -178,12 +380,13 @@ public final class FolderIcon {
 			}
 			for (int i = 0; i < count; ++i) {
 				if (i != closest) {
-					drawOnRing(canvas, i, cx, cy, ringR, step * i + spin,
-							iconSize, reachSq, alpha);
+					drawOnRing(canvas, i, cx, cy, ringR, windowR,
+							step * i + spin, iconSize, reachSq, alpha,
+							fisheye);
 				}
 			}
-			drawOnRing(canvas, closest, cx, cy, ringR, step * closest + spin,
-					iconSize, reachSq, alpha);
+			drawOnRing(canvas, closest, cx, cy, ringR, windowR,
+					step * closest + spin, iconSize, reachSq, alpha, fisheye);
 		}
 
 		private void drawOnRing(
@@ -192,25 +395,112 @@ public final class FolderIcon {
 				float cx,
 				float cy,
 				float ringR,
+				float windowR,
 				double theta,
 				float iconSize,
 				float reachSq,
-				int alpha) {
+				int alpha,
+				boolean fisheye) {
 			float x = cx + ringR * (float) Math.sin(theta);
 			float y = cy + ringR * (float) (1d - Math.cos(theta));
 			float dx = x - cx;
 			float dy = y - cy;
-			if (dx * dx + dy * dy > reachSq) {
+			float distSq = dx * dx + dy * dy;
+			if (distSq > reachSq) {
 				return;
 			}
-			blit(canvas, index, x - iconSize * 0.5f, y - iconSize * 0.5f,
-					iconSize, alpha);
+			float norm = windowR <= 0f ? 1f :
+					(float) Math.sqrt(distSq) / windowR;
+			if (norm > 1.15f) {
+				return;
+			}
+			float fish = 1f;
+			int fade = alpha;
+			if (fisheye) {
+				float t = norm > 1f ? 1f : norm;
+				fish = 1f - 0.5f * t;
+				fade = Math.round(alpha * (1f - 0.72f * t));
+			}
+			float size = iconSize * fish;
+			blit(canvas, index, x - size * 0.5f, y - size * 0.5f, size, fade);
 		}
 
 		private static float centerDistSq(float ringR, double theta) {
 			float x = ringR * (float) Math.sin(theta);
 			float y = ringR * (float) (1d - Math.cos(theta));
 			return x * x + y * y;
+		}
+
+		private int topIndex() {
+			double step = Math.PI * 2d / count;
+			int best = 0;
+			double bestAbs = 99d;
+			for (int i = 0; i < count; ++i) {
+				double a = step * i + angle;
+				a = a % (Math.PI * 2d);
+				if (a > Math.PI) {
+					a -= Math.PI * 2d;
+				} else if (a < -Math.PI) {
+					a += Math.PI * 2d;
+				}
+				double abs = a < 0d ? -a : a;
+				if (abs < bestAbs) {
+					bestAbs = abs;
+					best = i;
+				}
+			}
+			return best;
+		}
+
+		private float waveform(Style look) {
+			float hz = look.lfoHz <= 0f ? 0.8f : look.lfoHz;
+			if (look.wave == 1) {
+				float p = lfoTime * hz;
+				p = p - (float) Math.floor(p);
+				return p < 0.5f ? 4f * p - 1f : 3f - 4f * p;
+			}
+			if (look.wave == 2) {
+				noisePhase += (lfoTimeAdvance(hz));
+				return noiseA + (noiseB - noiseA) * smooth(noisePhase);
+			}
+			return (float) Math.sin(lfoTime * hz * Math.PI * 2d);
+		}
+
+		// Advances the noise phase by this frame only. waveform() is called
+		// more than once per frame, so the step is applied from a stored dt.
+		private float frameDt;
+
+		public void noteFrame(float dt) {
+			frameDt = dt;
+			noisePhaseArmed = lookUsesNoise();
+		}
+
+		private boolean noisePhaseArmed;
+
+		private boolean lookUsesNoise() {
+			return style != null && style.wave == 2;
+		}
+
+		private float lfoTimeAdvance(float hz) {
+			if (!noisePhaseArmed) {
+				return 0f;
+			}
+			noisePhaseArmed = false;
+			float step = frameDt * hz;
+			float phase = noisePhase + step;
+			while (phase >= 1f) {
+				phase -= 1f;
+				noiseA = noiseB;
+				noiseB = nextNoise();
+			}
+			noisePhase = phase;
+			return 0f;
+		}
+
+		private float nextNoise() {
+			noiseState = noiseState * 1664525L + 1013904223L;
+			int bits = (int) (noiseState >> 16) & 0xffff;
+			return bits / 32767.5f - 1f;
 		}
 
 		private void blit(
@@ -220,13 +510,16 @@ public final class FolderIcon {
 				float top,
 				float size,
 				int alpha) {
+			if (alpha <= 0 || index < 0 || index >= count) {
+				return;
+			}
 			Bitmap bitmap = icons[index];
 			if (bitmap == null || bitmap.isRecycled()) {
 				return;
 			}
 			int l = Math.round(left);
 			int t = Math.round(top);
-			int s = Math.round(size);
+			int s = Math.max(1, Math.round(size));
 			iconDest.set(l, t, l + s, t + s);
 			paint.setAlpha(alpha);
 			canvas.drawBitmap(bitmap, null, iconDest, paint);
@@ -257,6 +550,18 @@ public final class FolderIcon {
 				return src;
 			}
 			return Bitmap.createScaledBitmap(src, SCALED, SCALED, true);
+		}
+
+		private static float clamp01(float v) {
+			if (v < 0f) {
+				return 0f;
+			}
+			return v > 1f ? 1f : v;
+		}
+
+		private static float smooth(float d) {
+			float t = clamp01(d);
+			return t * t * (3f - 2f * t);
 		}
 	}
 }

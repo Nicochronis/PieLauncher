@@ -52,6 +52,7 @@ import de.markusfisch.android.pielauncher.content.Database;
 import de.markusfisch.android.pielauncher.graphics.BackgroundBlur;
 import de.markusfisch.android.pielauncher.graphics.CanvasPieMenu;
 import de.markusfisch.android.pielauncher.graphics.Converter;
+import de.markusfisch.android.pielauncher.graphics.FolderIcon;
 import de.markusfisch.android.pielauncher.graphics.PieMenu;
 import de.markusfisch.android.pielauncher.preference.Preferences;
 import de.markusfisch.android.pielauncher.view.SystemBars;
@@ -231,7 +232,9 @@ public class AppPieView extends View {
 	private boolean folderPieActive;
 	private boolean restoreMainAfterFolder;
 	private boolean pieTouchDown;
-	private Apps.AppIcon spinningFolder;
+	private long folderClock;
+	private final FolderIcon.Style folderStyle = new FolderIcon.Style();
+	private final TextPaint folderLabelPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
 	public AppPieView(Context context, AttributeSet attr) {
 		super(context, attr);
@@ -278,6 +281,8 @@ public class AppPieView extends View {
 		paintText.setTextSize(14f * sp);
 		textHeight = paintText.descent() - paintText.ascent();
 		textOffset = (textHeight / 2) - paintText.descent();
+		folderLabelPaint.set(paintText);
+		folderLabelPaint.setShadowLayer(3f * dp, 0f, dp, 0xcc000000);
 		translucentBackgroundColor = res.getColor(R.color.bg_ui);
 
 		paintAppShortcuts.setColor(res.getColor(R.color.bg_app_shortcuts));
@@ -761,10 +766,8 @@ public class AppPieView extends View {
 							lastActionUp = event.getEventTime();
 							cancelSpin();
 							cancelExpandPanel();
-							// The ring only turns while the finger is down.
-							if (stopFolderSpin()) {
-								invalidate();
-							}
+							pieTouchDown = false;
+							invalidate();
 						} else if (mode == MODE_LIST) {
 							cancelLongPress();
 							cancelDragDownList();
@@ -783,7 +786,7 @@ public class AppPieView extends View {
 						if (mode == MODE_PIE) {
 							cancelSpin();
 							cancelExpandPanel();
-							stopFolderSpin();
+							pieTouchDown = false;
 							if (folderPieActive) {
 								clearPendingFolder();
 							}
@@ -2082,8 +2085,9 @@ public class AppPieView extends View {
 		// well on low-end devices and doing it manually gives us more control.
 		int innerWidth = viewWidth - listPadding * 2;
 		int columns = Math.min(5, innerWidth / (iconSize + spaceBetween));
-		boolean showAppNames = showAppNames();
-		int iconAndTextHeight = iconSize + (showAppNames
+		boolean namesOn = showAppNames();
+		boolean showNames = namesOn || listHasFolder();
+		int iconAndTextHeight = iconSize + (showNames
 				? iconTextPadding + Math.round(textHeight)
 				: 0);
 		int cellWidth = innerWidth / columns;
@@ -2155,7 +2159,7 @@ public class AppPieView extends View {
 				}
 				canvas.drawBitmap(appIcon.bitmap, null, drawRect, paintList);
 				paintList.setColorFilter(null);
-				if (showAppNames) {
+				if (namesOn || Apps.isFolder(appIcon)) {
 					CharSequence label = TextUtils.ellipsize(appIcon.label,
 							paintText, maxTextWidth, TextUtils.TruncateAt.END);
 					canvas.drawText(label, 0, label.length(),
@@ -2556,15 +2560,14 @@ public class AppPieView extends View {
 
 		boolean switching = !outgoingPieIcons.isEmpty() && animateInOut && ad > 0;
 		float t = switching ? Math.max(0f, (now - lastCircleAt) / ad) : 1f;
-		// Decide before drawing so a highlighted folder turns on this frame
-		// and a released one is already back to the still bitmap.
-		boolean spin = updateFolderSpin();
+		boolean spin = driveFolders(now);
 		if (t < 1f) {
 			drawCircleTransition(canvas, t, f);
 		} else {
 			outgoingPieIcons.clear();
 			CanvasPieMenu.paint.setAlpha(Math.round(f * 255f));
 			pieMenu.draw(canvas);
+			drawFolderLabels(canvas, Math.round(f * alphaText));
 		}
 
 		int selectedIcon = pieMenu.getSelectedIcon();
@@ -2576,41 +2579,115 @@ public class AppPieView extends View {
 		return f < 1f || t < 1f || spin;
 	}
 
-	// Turns the highlighted folder's ring and asks for another frame only
-	// while the finger is still on that slice.
-	private boolean updateFolderSpin() {
-		Apps.AppIcon next = null;
-		if (pieTouchDown && mode == MODE_PIE) {
-			int index = pieMenu.getSelectedIcon();
-			if (index >= 0 && index < pieMenu.icons.size()) {
-				Apps.AppIcon icon = pieMenu.icons.get(index);
-				if (icon.cylinder != null && icon.cylinder.canSpin()) {
-					next = icon;
-				}
-			}
-		}
-		if (spinningFolder != next) {
-			if (spinningFolder != null && spinningFolder.cylinder != null) {
-				spinningFolder.cylinder.setActive(false);
-			}
-			spinningFolder = next;
-			if (next != null) {
-				next.cylinder.setActive(true);
-			}
-		}
-		return next != null;
-	}
-
-	private boolean stopFolderSpin() {
-		pieTouchDown = false;
-		if (spinningFolder == null) {
+	private boolean listHasFolder() {
+		if (appList == null) {
 			return false;
 		}
-		if (spinningFolder.cylinder != null) {
-			spinningFolder.cylinder.setActive(false);
+		for (int i = 0, n = appList.size(); i < n; ++i) {
+			if (Apps.isFolder(appList.get(i))) {
+				return true;
+			}
 		}
-		spinningFolder = null;
-		return true;
+		return false;
+	}
+
+	private void fillFolderStyle() {
+		folderStyle.baseSteps = prefs.folderBaseSteps();
+		folderStyle.curve = prefs.folderCurveK();
+		folderStyle.lfoHz = prefs.folderLfoHz();
+		folderStyle.depthMax = prefs.folderLfoDepthMax();
+		folderStyle.wave = prefs.folderLfoWave();
+		folderStyle.bubbleScale = prefs.folderBubbleScaleMax();
+		folderStyle.maxVisible = prefs.folderMaxVisible();
+		folderStyle.fisheye = prefs.folderFisheye();
+		folderStyle.glow = prefs.folderGlow();
+		folderStyle.trail = prefs.folderTrail();
+		folderStyle.frosted = prefs.folderFrosted();
+		folderStyle.easeOut = prefs.folderEaseOut();
+		folderStyle.haptic = prefs.folderHapticTick() &&
+				prefs.hapticFeedback() != Preferences.HAPTIC_FEEDBACK_DISABLE_ALL;
+	}
+
+	// Advances every folder ring. Only the highlighted slice is driven by
+	// the finger; the others coast to a stop. Returns whether another
+	// frame is needed.
+	private boolean driveFolders(long now) {
+		float dt = 0.016f;
+		if (folderClock != 0L) {
+			dt = (now - folderClock) * 0.001f;
+		}
+		if (dt < 0f) {
+			dt = 0f;
+		} else if (dt > 0.05f) {
+			dt = 0.05f;
+		}
+		folderClock = now;
+		fillFolderStyle();
+		int selected = pieMenu.getSelectedIcon();
+		Apps.AppIcon hot = null;
+		if (pieTouchDown && mode == MODE_PIE &&
+				selected >= 0 && selected < pieMenu.icons.size()) {
+			hot = pieMenu.icons.get(selected);
+		}
+		float pcx = pieMenu.getCenterX();
+		float pcy = pieMenu.getCenterY();
+		float finger = (float) Math.hypot(touch.x - pcx, touch.y - pcy);
+		float margin = 10f * dp;
+		boolean animating = false;
+		for (int i = 0, n = pieMenu.icons.size(); i < n; ++i) {
+			Apps.AppIcon icon = pieMenu.icons.get(i);
+			if (icon.cylinder == null) {
+				continue;
+			}
+			boolean engaged = icon == hot;
+			float d = 0f;
+			if (engaged) {
+				float slice = (float) Math.hypot(icon.x - pcx, icon.y - pcy);
+				if (slice < 1f) {
+					slice = radius;
+				}
+				d = finger / slice;
+			}
+			icon.cylinder.setScreen(viewWidth, viewHeight, margin,
+					textHeight + 8f * dp);
+			icon.cylinder.drive(dt, engaged, d, folderStyle);
+			if (engaged && icon.cylinder.takeTick()) {
+				performHapticFeedbackIfAllowed(HAPTIC_FEEDBACK_CHOICE);
+			}
+			if (icon.cylinder.wantsFrames()) {
+				animating = true;
+			}
+		}
+		return animating;
+	}
+
+	private void drawFolderLabels(Canvas canvas, int alpha) {
+		if (alpha <= 0) {
+			return;
+		}
+		folderLabelPaint.setAlpha(alpha);
+		float maxWidth = iconSize * 2.4f;
+		for (int i = 0, n = pieMenu.icons.size(); i < n; ++i) {
+			Apps.AppIcon icon = pieMenu.icons.get(i);
+			if (!Apps.isFolder(icon) || icon.label == null ||
+					icon.label.length() == 0) {
+				continue;
+			}
+			float cx = icon.x;
+			float bottom = icon.y + (float) icon.size * 0.5f;
+			if (icon.cylinder != null && icon.cylinder.hasPlacement()) {
+				cx = icon.cylinder.centerX();
+				bottom = icon.cylinder.centerY() + icon.cylinder.outerRadius();
+			}
+			float baseline = bottom + 4f * dp - folderLabelPaint.ascent();
+			if (baseline > viewHeight - dp) {
+				baseline = viewHeight - dp;
+			}
+			CharSequence label = TextUtils.ellipsize(icon.label,
+					folderLabelPaint, maxWidth, TextUtils.TruncateAt.END);
+			canvas.drawText(label, 0, label.length(), cx, baseline,
+					folderLabelPaint);
+		}
 	}
 
 	private void drawCircleTransition(Canvas canvas, float t, float f) {

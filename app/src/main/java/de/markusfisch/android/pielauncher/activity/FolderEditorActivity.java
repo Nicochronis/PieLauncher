@@ -163,10 +163,12 @@ public class FolderEditorActivity extends Activity {
 				originalKeys = new ArrayList<>();
 			}
 			ArrayList<String> checkedKeys = state.getStringArrayList(STATE_CHECKED);
+			String savedQuery = state.getString(STATE_QUERY);
+			String savedName = state.getString(STATE_NAME);
 			binding = true;
-			searchView.setText(state.getString(STATE_QUERY, ""));
+			searchView.setText(savedQuery == null ? "" : savedQuery);
 			binding = false;
-			bind(state.getString(STATE_NAME, ""),
+			bind(savedName == null ? "" : savedName,
 					checkedKeys == null
 							? new HashSet<String>()
 							: new HashSet<>(checkedKeys));

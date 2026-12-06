@@ -172,6 +172,71 @@ public class PreferencesActivity extends Activity {
 	}
 
 	private void initPreferences() {
+		initPreference(R.id.folder_base_speed,
+				R.string.folder_base_speed,
+				PreferencesActivity::getFolderLevelOptions,
+				() -> prefs.folderBaseSpeed(),
+				(value) -> prefs.setFolderBaseSpeed(value));
+		initPreference(R.id.folder_curve,
+				R.string.folder_curve,
+				PreferencesActivity::getFolderCurveOptions,
+				() -> prefs.folderCurve(),
+				(value) -> prefs.setFolderCurve(value));
+		initPreference(R.id.folder_lfo_rate,
+				R.string.folder_lfo_rate,
+				PreferencesActivity::getFolderRateOptions,
+				() -> prefs.folderLfoRate(),
+				(value) -> prefs.setFolderLfoRate(value));
+		initPreference(R.id.folder_lfo_depth,
+				R.string.folder_lfo_depth,
+				PreferencesActivity::getFolderDepthOptions,
+				() -> prefs.folderLfoDepth(),
+				(value) -> prefs.setFolderLfoDepth(value));
+		initPreference(R.id.folder_lfo_wave,
+				R.string.folder_lfo_wave,
+				PreferencesActivity::getFolderWaveOptions,
+				() -> prefs.folderLfoWave(),
+				(value) -> prefs.setFolderLfoWave(value));
+		initPreference(R.id.folder_bubble_scale,
+				R.string.folder_bubble_scale,
+				PreferencesActivity::getFolderBubbleOptions,
+				() -> prefs.folderBubbleScale(),
+				(value) -> prefs.setFolderBubbleScale(value));
+		initPreference(R.id.folder_max_visible,
+				R.string.folder_max_visible,
+				PreferencesActivity::getFolderVisibleOptions,
+				() -> prefs.folderMaxVisible(),
+				(value) -> prefs.setFolderMaxVisible(value));
+		initPreference(R.id.folder_fisheye,
+				R.string.folder_fisheye,
+				PreferencesActivity::getFolderEffectOnOptions,
+				() -> prefs.folderFisheye(),
+				(value) -> prefs.setFolderFisheye(value));
+		initPreference(R.id.folder_glow,
+				R.string.folder_glow,
+				PreferencesActivity::getFolderEffectOnOptions,
+				() -> prefs.folderGlow(),
+				(value) -> prefs.setFolderGlow(value));
+		initPreference(R.id.folder_trail,
+				R.string.folder_trail,
+				PreferencesActivity::getFolderEffectOffOptions,
+				() -> prefs.folderTrail(),
+				(value) -> prefs.setFolderTrail(value));
+		initPreference(R.id.folder_frosted,
+				R.string.folder_frosted,
+				PreferencesActivity::getFolderEffectOnOptions,
+				() -> prefs.folderFrosted(),
+				(value) -> prefs.setFolderFrosted(value));
+		initPreference(R.id.folder_haptic_tick,
+				R.string.folder_haptic_tick,
+				PreferencesActivity::getFolderEffectOnOptions,
+				() -> prefs.folderHapticTick(),
+				(value) -> prefs.setFolderHapticTick(value));
+		initPreference(R.id.folder_ease_out,
+				R.string.folder_ease_out,
+				PreferencesActivity::getFolderEffectOnOptions,
+				() -> prefs.folderEaseOut(),
+				(value) -> prefs.setFolderEaseOut(value));
 		initPreference(R.id.orientation,
 				R.string.orientation,
 				PreferencesActivity::getOrientationOptions,
@@ -487,6 +552,79 @@ public class PreferencesActivity extends Activity {
 			intent.putExtra(WELCOME, true);
 		}
 		context.startActivity(intent);
+	}
+
+	private static Map<Integer, Integer> getFolderLevelOptions() {
+		Map<Integer, Integer> map = new LinkedHashMap<>();
+		map.put(Preferences.FOLDER_LEVEL_LOW, R.string.folder_base_speed_slow);
+		map.put(Preferences.FOLDER_LEVEL_MEDIUM,
+				R.string.folder_base_speed_medium);
+		map.put(Preferences.FOLDER_LEVEL_HIGH, R.string.folder_base_speed_fast);
+		return map;
+	}
+
+	private static Map<Integer, Integer> getFolderCurveOptions() {
+		Map<Integer, Integer> map = new LinkedHashMap<>();
+		map.put(Preferences.FOLDER_LEVEL_LOW, R.string.folder_curve_gentle);
+		map.put(Preferences.FOLDER_LEVEL_MEDIUM, R.string.folder_curve_medium);
+		map.put(Preferences.FOLDER_LEVEL_HIGH, R.string.folder_curve_strong);
+		return map;
+	}
+
+	private static Map<Integer, Integer> getFolderRateOptions() {
+		Map<Integer, Integer> map = new LinkedHashMap<>();
+		map.put(Preferences.FOLDER_LEVEL_LOW, R.string.folder_lfo_rate_slow);
+		map.put(Preferences.FOLDER_LEVEL_MEDIUM, R.string.folder_lfo_rate_medium);
+		map.put(Preferences.FOLDER_LEVEL_HIGH, R.string.folder_lfo_rate_fast);
+		return map;
+	}
+
+	private static Map<Integer, Integer> getFolderDepthOptions() {
+		Map<Integer, Integer> map = new LinkedHashMap<>();
+		map.put(Preferences.FOLDER_LEVEL_LOW, R.string.folder_lfo_depth_low);
+		map.put(Preferences.FOLDER_LEVEL_MEDIUM,
+				R.string.folder_lfo_depth_medium);
+		map.put(Preferences.FOLDER_LEVEL_HIGH, R.string.folder_lfo_depth_high);
+		return map;
+	}
+
+	private static Map<Integer, Integer> getFolderWaveOptions() {
+		Map<Integer, Integer> map = new LinkedHashMap<>();
+		map.put(Preferences.FOLDER_WAVE_SINE, R.string.folder_lfo_sine);
+		map.put(Preferences.FOLDER_WAVE_TRIANGLE, R.string.folder_lfo_triangle);
+		map.put(Preferences.FOLDER_WAVE_SMOOTH, R.string.folder_lfo_smooth_random);
+		return map;
+	}
+
+	private static Map<Integer, Integer> getFolderBubbleOptions() {
+		Map<Integer, Integer> map = new LinkedHashMap<>();
+		map.put(Preferences.FOLDER_LEVEL_LOW, R.string.folder_bubble_scale_modest);
+		map.put(Preferences.FOLDER_LEVEL_MEDIUM,
+				R.string.folder_bubble_scale_medium);
+		map.put(Preferences.FOLDER_LEVEL_HIGH, R.string.folder_bubble_scale_large);
+		return map;
+	}
+
+	private static Map<Integer, Integer> getFolderVisibleOptions() {
+		Map<Integer, Integer> map = new LinkedHashMap<>();
+		map.put(3, R.string.folder_max_visible_3);
+		map.put(4, R.string.folder_max_visible_4);
+		map.put(5, R.string.folder_max_visible_5);
+		return map;
+	}
+
+	private static Map<Boolean, Integer> getFolderEffectOnOptions() {
+		Map<Boolean, Integer> map = new LinkedHashMap<>();
+		map.put(Boolean.TRUE, R.string.folder_effect_on_default);
+		map.put(Boolean.FALSE, R.string.folder_effect_off);
+		return map;
+	}
+
+	private static Map<Boolean, Integer> getFolderEffectOffOptions() {
+		Map<Boolean, Integer> map = new LinkedHashMap<>();
+		map.put(Boolean.TRUE, R.string.folder_effect_on);
+		map.put(Boolean.FALSE, R.string.folder_effect_off_default);
+		return map;
 	}
 
 	private static Map<Integer, Integer> getOrientationOptions() {

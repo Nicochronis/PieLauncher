@@ -83,15 +83,13 @@ public class Apps {
 				double iconSize,
 				int centerX,
 				int centerY) {
-			if (cylinder != null && cylinder.isActive()) {
-				int s = (int) iconSize >> 1;
-				if (s < 1) {
+			if (cylinder != null) {
+				int diameter = ((int) iconSize >> 1) << 1;
+				if (diameter < 2) {
 					return;
 				}
-				int left = centerX - s;
-				int top = centerY - s;
-				rect.set(left, top, left + (s << 1), top + (s << 1));
-				cylinder.draw(canvas, rect, CanvasPieMenu.paint.getAlpha());
+				cylinder.draw(canvas, centerX, centerY, diameter,
+						CanvasPieMenu.paint.getAlpha());
 				return;
 			}
 			super.draw(canvas, iconSize, centerX, centerY);

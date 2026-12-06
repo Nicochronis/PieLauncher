@@ -12,6 +12,7 @@
 			android:background="@drawable/bottom_border"
 			android:hint="@string/folder_name"
 			android:imeOptions="actionDone"
+			android:importantForAutofill="no"
 			android:inputType="textCapSentences"
 			android:maxLines="1"
 			android:padding="16dp"
